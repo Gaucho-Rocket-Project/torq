@@ -1,0 +1,31 @@
+<?xml version="1.0"?>
+<mavlink>
+    <include>common.xml</include>
+
+    <version>3</version>
+    <dialect>0</dialect>
+
+    <messages>
+        <message id="42000" name="GSE_STATUS">
+            <description>
+                Ground support equipment status telemetry.
+            </description>
+
+            <field type="uint32_t"
+                   name="time_boot_ms"
+                   units="ms">
+                Time since boot.
+            </field>
+
+            <field type="float"
+                   name="pressure_psi">
+                Example pressure measurement.
+            </field>
+
+            <field type="uint8_t"
+                   name="system_state">
+                GSE operating state.
+            </field>
+        </message>
+    </messages>
+</mavlink>
