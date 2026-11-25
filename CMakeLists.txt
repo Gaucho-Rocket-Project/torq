@@ -15,4 +15,9 @@ target_sources(app PRIVATE
     src/control/servo.cpp
     # Shell
     src/shell/servo_shell.cpp
+    # Network
+    src/network/ethernet_transport.cpp
+    src/network/lora_transport.cpp
+    src/network/transport_manager.cpp
+    src/network/mavlink_service.cpp
 )
