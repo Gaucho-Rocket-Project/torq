@@ -9,20 +9,22 @@ LOG_MODULE_REGISTER(bsp, LOG_LEVEL_INF);
 
 namespace gse::bsp {
 
+::gse::control::Servo servo1;
+::gse::control::Servo* servos[MAX_SERVOS] = {&servo1};
+
 namespace {
 
-static const pwm_dt_spec servo_pwm = PWM_DT_SPEC_GET(DT_NODELABEL(servo_pwm));
+static const pwm_dt_spec servo_pwm[MAX_SERVOS] = {
+    PWM_DT_SPEC_GET(DT_NODELABEL(servo_pwm1))
+};
+
+
 static const gpio_dt_spec green_led = GPIO_DT_SPEC_GET(DT_ALIAS(led0), gpios);
 static const gpio_dt_spec yellow_led = GPIO_DT_SPEC_GET(DT_ALIAS(led1), gpios);
 
 bool initialized = false;
 
 } // namespace
-
-const pwm_dt_spec& servoPwm()
-{
-    return servo_pwm;
-}
 
 const gpio_dt_spec& greenLed()
 {
@@ -42,9 +44,11 @@ int initialize()
 
     LOG_INF("Initializing %s", Board::NAME);
 
-    if (!pwm_is_ready_dt(&servo_pwm)) {
-        LOG_ERR("Servo PWM device not ready");
-        return -ENODEV;
+    for (int i = 0; i < MAX_SERVOS; ++i) {
+        if (!pwm_is_ready_dt(&servo_pwm[i])) {
+            LOG_ERR("Servo PWM %d device not ready", i+1);
+            return -ENODEV;
+        }
     }
 
     if (!gpio_is_ready_dt(&green_led)) {
@@ -76,12 +80,21 @@ int initialize()
         LOG_ERR("Yellow LED configuration failed");
         return ret;
     }
+    
+    for (int i = 0; i < MAX_SERVOS; ++i) {
+        ret = servos[i]->initialize(servo_pwm[i]);
+        if (ret != 0) {
+            LOG_ERR("Servo %d initialization failed: %d", i+1, ret);
+            return ret;
+        }
+    }
 
-    ret = pwm_set_pulse_dt(&servo_pwm, 0);
-
-    if (ret != 0) {
-        LOG_ERR("Servo PWM initialization failed");
-        return ret;
+    for (int i = 0; i < MAX_SERVOS; ++i) {
+        ret = pwm_set_pulse_dt(&servo_pwm[i], 0);
+        if (ret != 0) {
+            LOG_ERR("Servo %d PWM initialization failed", i+1);
+            return ret;
+        }
     }
 
     initialized = true;

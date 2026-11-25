@@ -2,54 +2,25 @@
 #include "bsp.hpp"
 
 #include <zephyr/drivers/pwm.h>
+#include <zephyr/kernel.h>
 
+#include <cstdint>
 #include <errno.h>
 
 namespace gse::control {
 
-namespace {
-
-Servo controller;
-
-} // namespace
-
-Servo& servoController()
+int Servo::initialize(const pwm_dt_spec& pwm)
 {
-    return controller;
-}
-
-int Servo::initialize()
-{
-    const auto& pwm = bsp::servoPwm();
-
-    if (!pwm_is_ready_dt(&pwm)) {
+    this->pwm_ = pwm;
+    if (!pwm_is_ready_dt(&pwm_)) {
         return -ENODEV;
     }
 
-    const int ret = pwm_set_pulse_dt(&pwm, 0);
-
+    const int ret = pwm_set_pulse_dt(&pwm_, 0);
     if (ret == 0) {
         initialized_ = true;
     }
-
     return ret;
-}
-
-int Servo::setPulseUs(uint32_t pulse_us)
-{
-    if (!initialized_) {
-        return -ENODEV;
-    }
-
-    if (pulse_us < bsp::servo::MIN_PULSE_US ||
-        pulse_us > bsp::servo::MAX_PULSE_US) {
-        return -EINVAL;
-    }
-
-    return pwm_set_pulse_dt(
-        &bsp::servoPwm(),
-        PWM_USEC(pulse_us)
-    );
 }
 
 int Servo::disable()
@@ -57,11 +28,29 @@ int Servo::disable()
     if (!initialized_) {
         return -ENODEV;
     }
+    return pwm_set_pulse_dt(&pwm_, 0);
+}
 
-    return pwm_set_pulse_dt(
-        &bsp::servoPwm(),
-        0
+int Servo::setPulseWidth(uint32_t pulse_us) {
+    if (pulse_us < MIN_US || pulse_us > MAX_US) {
+        return -EINVAL;
+    }
+
+    if (!device_is_ready(pwm_.dev)) {
+        return -ENODEV;
+    }
+
+    return pwm_set(
+        pwm_.dev,
+        pwm_.channel,
+        PWM_USEC(PERIOD_US),
+        PWM_USEC(pulse_us),
+        pwm_.flags
     );
+}
+
+int Servo::center() {
+    return setPulseWidth(CENTER_US);
 }
 
 } // namespace gse::control

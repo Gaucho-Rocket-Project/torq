@@ -2,24 +2,27 @@
 #define CONTROL_SERVO_H
 
 #include <stdint.h>
+#include <zephyr/drivers/pwm.h>
 
 namespace gse::control {
 
 class Servo {
 public:
-    int initialize();
+    static constexpr uint32_t PERIOD_US  = 20000;
+    static constexpr uint32_t MIN_US     = 500;
+    static constexpr uint32_t CENTER_US  = 1500;
+    static constexpr uint32_t MAX_US     = 2500;
 
-    // Set a servo pulse width in microseconds.
-    int setPulseUs(uint32_t pulse_us);
+    [[nodiscard]] int initialize(const pwm_dt_spec& pwm);
+    [[nodiscard]] int disable();
 
-    // Disable PWM pulses, not electrical power.
-    int disable();
+    [[nodiscard]] int setPulseWidth(uint32_t pulse_us);
+    [[nodiscard]] int center();
 
 private:
-    bool initialized_ = false;
+    pwm_dt_spec pwm_;
+    bool initialized_;
 };
-
-Servo& servoController();
 
 } // namespace gse::control
 

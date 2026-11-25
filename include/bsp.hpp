@@ -7,6 +7,10 @@
 
 #include <stdint.h>
 
+#include "control/servo.hpp"
+
+#define MAX_SERVOS 1
+
 namespace gse::bsp {
 
 /**
@@ -34,23 +38,15 @@ constexpr uint8_t SERVO_PWM_CHANNEL = 3; // TIM4 CH3
 } // namespace pins
 
 /**
- * @brief Servo timing configuration.
+ * @brief Servo configuration.
  */
-namespace servo {
-
-constexpr uint32_t PERIOD_US = 20000; // 50 Hz
-
-constexpr uint32_t MIN_PULSE_US = 500;
-constexpr uint32_t CENTER_PULSE_US = 1500;
-constexpr uint32_t MAX_PULSE_US = 2500;
-
-} // namespace servo
+extern ::gse::control::Servo servo1;
+extern ::gse::control::Servo* servos[MAX_SERVOS];
 
 /**
  * @brief Access hardware devices defined by devicetree.
  */
 const pwm_dt_spec& servoPwm();
-
 const gpio_dt_spec& greenLed();
 const gpio_dt_spec& yellowLed();
 

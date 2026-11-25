@@ -111,18 +111,15 @@ void handleCommand(const mavlink_message_t& message)
     }
     MAV_RESULT result = MAV_RESULT_UNSUPPORTED;
     if (cmd.command == MAV_CMD_DO_SET_SERVO) {
-        // Our single servo is output number 1.
-        // Only accept finite, whole-us values
-        // in the tested pulse range.
-        if (cmd.param1 == 1.0f && cmd.param2 >= gse::bsp::servo::MIN_PULSE_US && cmd.param2 <= gse::bsp::servo::MAX_PULSE_US) {
+        if (cmd.param1 >= 1.0f && cmd.param1 <= static_cast<float>(MAX_SERVOS)) {
+            const uint32_t servo_num = static_cast<uint32_t>(cmd.param1);
             const uint32_t pulse = static_cast<uint32_t>(cmd.param2);
-
             if (static_cast<float>(pulse) != cmd.param2) {
                 result = MAV_RESULT_DENIED;
             } else {
-                const int ret = gse::control::servoController().setPulseUs(pulse);
+                const int ret = gse::bsp::servos[servo_num-1]->setPulseWidth(pulse);
                 if (ret == 0) {
-                    LOG_INF("Servo commanded: %u us", (unsigned int)pulse);
+                    LOG_INF("Servo %d commanded: %u us", servo_num, (unsigned int)pulse);
                     result = MAV_RESULT_ACCEPTED;
                 } else {
                     LOG_ERR("Servo PWM failed: %d", ret);
@@ -326,13 +323,6 @@ int main()
     int ret = gse::bsp::initialize();
     if (ret != 0) {
         LOG_ERR("BSP initialization failed: %d", ret);
-        return ret;
-    }
-
-    auto& servo = gse::control::servoController();
-    ret = servo.initialize();
-    if (ret != 0) {
-        LOG_ERR("Servo initialization failed: %d", ret);
         return ret;
     }
 
