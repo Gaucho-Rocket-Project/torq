@@ -28,17 +28,11 @@ int main() {
     const int network_result = transports.initialize();
 
     if (network_result != 0) {
-        LOG_ERR(
-            "No transport available: %d",
-            network_result
-        );
+        LOG_ERR("No transport available: %d", network_result);
         return network_result;
     }
 
-    LOG_INF(
-        "Using %s",
-        transports.active()->name()
-    );
+    LOG_INF("Using %s", transports.active()->name());
 
     gse::network::MavlinkService service(transports);
     service.run();

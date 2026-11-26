@@ -141,6 +141,7 @@ void MavlinkService::handleMessage(const mavlink_message_t& message) {
         if (message.sysid == GROUND_SYSTEM_ID &&
             message.compid == GROUND_COMPONENT_ID) {
             last_ground_heartbeat_ms_ = k_uptime_get();
+            transport_failure_reported_ = false;
         }
         break;
 
@@ -170,6 +171,57 @@ void MavlinkService::updateConnectionStatus() {
         LOG_INF("Ground station connected");
     } else {
         LOG_WRN("Ground station heartbeat timeout");
+    }
+}
+
+void MavlinkService::checkTransportHealth(int64_t& transport_start_ms) {
+    Transport* transport = transports_.active();
+
+    if (transport == nullptr) {
+        return;
+    }
+
+    const auto now = k_uptime_get();
+
+    const bool heartbeat_missing = last_ground_heartbeat_ms_ < transport_start_ms;
+    const bool heartbeat_expired = last_ground_heartbeat_ms_ >= transport_start_ms &&
+                                    now - last_ground_heartbeat_ms_ >= HEARTBEAT_TIMEOUT_MS;
+    const bool grace_period_elapsed =  now - transport_start_ms >= HEARTBEAT_TIMEOUT_MS;
+
+    if (!grace_period_elapsed || !(heartbeat_missing || heartbeat_expired)) {
+        transport_failure_reported_ = false;
+        return;
+    }
+
+    if (!transport_failure_reported_) {
+        if (heartbeat_missing) {
+            LOG_WRN("%s: Ground station heartbeat not established", transport->name());
+        } else {
+            LOG_WRN("%s: Ground station heartbeat lost", transport->name());
+        }
+        transport_failure_reported_ = true;
+    }
+
+    if (failover_attempted_) {
+        return;
+    }
+
+    failover_attempted_ = true;
+
+    LOG_WRN("Attempting transport failover from %s", transport->name());
+
+    if (transports_.failover()) {
+        LOG_INF("Transport failover successful: %s", transports_.active()->name());
+
+        transport_start_ms = now;
+        last_ground_heartbeat_ms_ = -1;
+
+        ground_connected_ = false;
+        gse::bsp::setYellowLed(false);
+
+        failover_attempted_ = false;
+    } else {
+        LOG_WRN("Failover unavailable: no backup transport ready");
     }
 }
 
@@ -225,32 +277,7 @@ void MavlinkService::run() {
         }
 
         updateConnectionStatus();
-
-        // A UDP bind can succeed even when Ethernet
-        // is unplugged.
-        //
-        // Fallback requires an available alternative.
-        // The LoRa placeholder cannot be selected.
-        const bool heartbeat_missing = last_ground_heartbeat_ms_ < transport_start_ms;
-        const bool heartbeat_expired =
-            last_ground_heartbeat_ms_ >= transport_start_ms &&
-            now - last_ground_heartbeat_ms_ >= HEARTBEAT_TIMEOUT_MS;
-        const bool grace_period_elapsed = k_uptime_get() - transport_start_ms >= HEARTBEAT_TIMEOUT_MS;
-
-        if (grace_period_elapsed && (heartbeat_missing || heartbeat_expired)) {
-            if (transports_.failover()) {
-                LOG_WRN(
-                    "Switched to %s",
-                    transports_.active()->name()
-                );
-
-                transport_start_ms = now;
-                last_ground_heartbeat_ms_ = -1;
-
-                ground_connected_ = false;
-                gse::bsp::setYellowLed(false);
-            }
-        }
+        checkTransportHealth(transport_start_ms);
     }
 }
 
