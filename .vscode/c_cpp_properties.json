@@ -1,0 +1,12 @@
+{
+    "configurations": [
+        {
+            "name": "Zephyr",
+            "compileCommands": "${workspaceFolder}/build/compile_commands.json",
+            "compilerPath": "/Users/jacob/zephyr-sdk-1.0.1/gnu/arm-zephyr-eabi/bin/arm-zephyr-eabi-g++",
+            "intelliSenseMode": "gcc-arm",
+            "cppStandard": "c++17"
+        }
+    ],
+    "version": 4
+}
