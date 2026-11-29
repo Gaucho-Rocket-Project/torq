@@ -6,6 +6,12 @@
 
 namespace gse::control {
 
+struct ServoStatus {
+    uint32_t period_usec{0};
+    uint32_t pulse_usec{0};
+    float duty_cycle{0.0f};
+};
+
 class Servo {
 public:
     static constexpr uint32_t PERIOD_US  = 20000;
@@ -19,9 +25,19 @@ public:
     [[nodiscard]] int setPulseWidth(uint32_t pulse_us);
     [[nodiscard]] int center();
 
+    [[nodiscard]] unsigned long long getCyclesPerSecond();
+    [[nodiscard]] unsigned int getPeriod() 
+    {
+        return static_cast<unsigned int>(pwm_.period / 1000U);
+    }
+
+    [[nodiscard]] int getStatus(ServoStatus *status) const;
 private:
     pwm_dt_spec pwm_;
     bool initialized_;
+    uint64_t period_usec_{0};
+    uint64_t pulse_usec_{0};
+    float duty_cycle_{0.0f};
 };
 
 } // namespace gse::control

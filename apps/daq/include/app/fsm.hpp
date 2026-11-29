@@ -1,13 +1,20 @@
 #ifndef APP_FSM_H
 #define APP_FSM_H
 
-#include <zephyr/smf.h>
+#include <cstddef>
+#include <cstdint>
+
 #include <zephyr/kernel.h>
+#include <zephyr/smf.h>
 
 #include "drivers/led.hpp"
 
-#define BLINK_INTERVAL_MS 500
-
+/**
+ * @brief Data acquisition application state machine.
+ *
+ * Manages the operating state and recording lifecycle
+ * of the DAQ board.
+ */
 class FSM {
 public:
     explicit FSM(LED& led);

@@ -87,6 +87,8 @@ int initialize()
             LOG_ERR("Servo %d initialization failed: %d", i+1, ret);
             return ret;
         }
+        LOG_INF("PWM %d frequency: %llu cycles/sec", i+1, servos[i]->getCyclesPerSecond());
+        LOG_INF("PWM %d period: %u us", i+1, servos[i]->getPeriod());
     }
 
     for (int i = 0; i < MAX_SERVOS; ++i) {

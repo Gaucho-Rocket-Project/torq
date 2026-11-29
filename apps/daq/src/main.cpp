@@ -13,7 +13,6 @@
 #include "drivers/adxl345.hpp"
 #include "drivers/uart.hpp"
 #include "drivers/sd.hpp"
-#include "shell/daq.hpp"
 #include "app/fsm.hpp"
 #include "app/telemetry.hpp"
 #include "app/rtc_uart.hpp"
@@ -118,12 +117,10 @@ int main()
     // Load configuration before touching thermocouple hardware.
     ThermocoupleConfig tc_config{};
     int config_ret = 0;
-    bool sd_ready = false;
     const int present = sd.card_present();
     if (present == 1) {
         const int mount_ret = sd.mount();
         if (mount_ret == 0) {
-            sd_ready = true;
             config_ret = load_tc_config(sd, tc_config);
         } else {
             config_ret = mount_ret;
@@ -177,7 +174,6 @@ int main()
         (void)sd.log(storage::LogLevel::Info,
                      "Enabled MAX31856 amplifiers initialized");
     }
-    daq_shell_bind_thermocouples(thermocouples);
 
     const int pressure_ret = pressure.init();
     if (pressure_ret < 0) {
@@ -189,7 +185,6 @@ int main()
         (void)sd.log(storage::LogLevel::Info,
                      "Pressure ADC inputs initialized (PC0-PC3, 130 ohm shunts)");
     }
-    daq_shell_bind_pressure(pressure);
 
     const int accel_ret = accelerometer.init();
     if (accel_ret < 0) {
@@ -227,23 +222,6 @@ int main()
     fsm.start();
     LOG_INF("Application FSM started");
     (void)sd.log(storage::LogLevel::Info, "Application FSM started");
-
-    // The mount was performed above; start only after both drivers and the logger.
-    // TC configuration failure does not block pressure recording.
-    if (sd_ready) {
-        const int start_ret = sensor_logging::start();
-        if (start_ret < 0) {
-            LOG_ERR("Automatic sensor logging start failed: %d", start_ret);
-            (void)sd.log(storage::LogLevel::Error,
-                         "Automatic sensor logging start failed");
-        } else {
-            char message[160];
-            snprintf(message, sizeof(message),
-                     "Sensor logging started at boot (temperature 10 Hz, pressure 1000 Hz; ADXL345 %u Hz if available)",
-                     ADXL345::RATE_HZ);
-            startup_message(storage::LogLevel::Info, message);
-        }
-    }
 
     LOG_INF("DAQ application ready");
     (void)sd.log(storage::LogLevel::Info, "DAQ application ready");
