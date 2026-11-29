@@ -21,10 +21,10 @@ target_sources(app PRIVATE
     src/drivers/pressure.cpp
 
     # States
-    src/app/state/init_state.cpp
-    src/app/state/led_on_state.cpp
-    src/app/state/led_off_state.cpp
-    src/app/state/error_state.cpp
+    src/app/state/idle.cpp
+    src/app/state/logging.cpp
+    src/app/state/stopping.cpp
+    src/app/state/error.cpp
 
     # Tasks
     src/app/telemetry.cpp

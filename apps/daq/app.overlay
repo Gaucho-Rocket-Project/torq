@@ -21,7 +21,7 @@
     };
 
     chosen {
-        zephyr,shell-uart = &cdc_acm_uart0;
+        zephyr,console = &cdc_acm_uart0;
     };
 };
 
@@ -111,39 +111,64 @@
 &vref { status = "okay"; };
 
 &adc1 {
-    pinctrl-0 = <&adc1_in1_pc0 &adc1_in2_pc1 &adc1_in3_pc2 &adc1_in4_pc3>;
+    /* ADC1 DMA: DMA1 channel 1, request 0. */
+    dmas = <&dma1 1 0
+            (STM32_DMA_PERIPH_RX |
+             STM32_DMA_PRIORITY_HIGH)>;
+
+    dma-names = "rx";
+
+    pinctrl-0 = <
+        &adc1_in1_pc0
+        &adc1_in2_pc1
+        &adc1_in3_pc2
+        &adc1_in4_pc3
+    >;
+
     pinctrl-names = "default";
+
     status = "okay";
+
     #address-cells = <1>;
     #size-cells = <0>;
 
-    /* Long acquisition time for the 4.7k / 0.1uF input filters. */
+    /* Pressure Transducer 0 */
     channel@1 {
         reg = <1>;
         zephyr,gain = "ADC_GAIN_1";
         zephyr,reference = "ADC_REF_INTERNAL";
-        zephyr,acquisition-time = <ADC_ACQ_TIME(ADC_ACQ_TIME_TICKS, 641)>;
+        zephyr,acquisition-time =
+            <ADC_ACQ_TIME(ADC_ACQ_TIME_TICKS, 641)>;
         zephyr,resolution = <12>;
     };
+
+    /* Pressure Transducer 1 */
     channel@2 {
         reg = <2>;
         zephyr,gain = "ADC_GAIN_1";
         zephyr,reference = "ADC_REF_INTERNAL";
-        zephyr,acquisition-time = <ADC_ACQ_TIME(ADC_ACQ_TIME_TICKS, 641)>;
+        zephyr,acquisition-time =
+            <ADC_ACQ_TIME(ADC_ACQ_TIME_TICKS, 641)>;
         zephyr,resolution = <12>;
     };
+
+    /* Pressure Transducer 2 */
     channel@3 {
         reg = <3>;
         zephyr,gain = "ADC_GAIN_1";
         zephyr,reference = "ADC_REF_INTERNAL";
-        zephyr,acquisition-time = <ADC_ACQ_TIME(ADC_ACQ_TIME_TICKS, 641)>;
+        zephyr,acquisition-time =
+            <ADC_ACQ_TIME(ADC_ACQ_TIME_TICKS, 641)>;
         zephyr,resolution = <12>;
     };
+
+    /* Pressure Transducer 3 */
     channel@4 {
         reg = <4>;
         zephyr,gain = "ADC_GAIN_1";
         zephyr,reference = "ADC_REF_INTERNAL";
-        zephyr,acquisition-time = <ADC_ACQ_TIME(ADC_ACQ_TIME_TICKS, 641)>;
+        zephyr,acquisition-time =
+            <ADC_ACQ_TIME(ADC_ACQ_TIME_TICKS, 641)>;
         zephyr,resolution = <12>;
     };
 };
