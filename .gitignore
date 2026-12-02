@@ -1,8 +1,14 @@
-.DS_Store
-build/
-.vscode/
-.cache/
-*-backups/
-*.lck
+# Zephyr build artifacts
+/build/
+/build-*/
 
-/generated/mavlink/
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+.vscode
+.vscode/*
+
+# macOS
+.DS_Store
