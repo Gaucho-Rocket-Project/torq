@@ -1,6 +1,7 @@
 #include "network/mavlink_service.hpp"
 
 #include "bsp.hpp"
+#include "control/gse_controller.hpp"
 #include "control/servo.hpp"
 
 #include <zephyr/kernel.h>
@@ -20,6 +21,109 @@ constexpr uint8_t GROUND_SYSTEM_ID = 250;
 constexpr uint8_t GROUND_COMPONENT_ID = 1;
 
 constexpr int64_t HEARTBEAT_TIMEOUT_MS = 3000;
+
+using gse::control::Outcome;
+using gse::control::Reason;
+using gse::control::Result;
+
+// The controller's enums are sent as the gse.xml enum values.
+static_assert(static_cast<int>(gse::control::Mode::Live) == GSE_MODE_LIVE);
+static_assert(static_cast<int>(gse::control::Valve::Srv) == GSE_VALVE_SRV);
+static_assert(static_cast<int>(gse::control::TestOutput::Ign) == GSE_TEST_OUTPUT_IGN);
+static_assert(static_cast<int>(Reason::ManagedServo) == GSE_REJECT_REASON_MANAGED_SERVO);
+
+MAV_RESULT toMavResult(Outcome outcome)
+{
+    switch (outcome) {
+    case Outcome::Accepted: return MAV_RESULT_ACCEPTED;
+    case Outcome::Rejected: return MAV_RESULT_TEMPORARILY_REJECTED;
+    case Outcome::Denied:   return MAV_RESULT_DENIED;
+    case Outcome::Failed:   return MAV_RESULT_FAILED;
+    }
+    return MAV_RESULT_FAILED;
+}
+
+/**
+ * COMMAND_LONG parameters are floats: accept whole numbers 0..max only.
+ */
+bool paramToU32(float value, uint32_t max, uint32_t& out)
+{
+    if (!(value >= 0.0f) || value > static_cast<float>(max)) {
+        return false;                       // also rejects NaN
+    }
+    const uint32_t whole = static_cast<uint32_t>(value);
+    if (static_cast<float>(whole) != value) {
+        return false;
+    }
+    out = whole;
+    return true;
+}
+
+constexpr Result badParam() { return {Outcome::Denied, Reason::BadParam}; }
+
+/** Run one GSE_CMD_* command on the controller. */
+Result runGseCommand(const mavlink_command_long_t& cmd)
+{
+    auto& ctl = gse::control::controller();
+    uint32_t p1 = 0;
+    uint32_t p2 = 0;
+    uint32_t p3 = 0;
+    uint32_t p4 = 0;
+
+    switch (cmd.command) {
+    case GSE_CMD_SET_MODE:
+        if (!paramToU32(cmd.param1, GSE_MODE_LIVE, p1)) {
+            return badParam();
+        }
+        return ctl.setMode(static_cast<gse::control::Mode>(p1));
+
+    case GSE_CMD_VALVE:
+        if (!paramToU32(cmd.param1, GSE_VALVE_SRV, p1) ||
+            !paramToU32(cmd.param2, 1, p2) ||
+            !paramToU32(cmd.param3, gse::control::Servo::MAX_US, p3)) {
+            return badParam();
+        }
+        return ctl.valve(static_cast<gse::control::Valve>(p1), p2 == 1, p3);
+
+    case GSE_CMD_TEST_PULSE:
+        if (!paramToU32(cmd.param1, GSE_TEST_OUTPUT_IGN, p1) ||
+            !paramToU32(cmd.param2, UINT16_MAX, p2) ||
+            !paramToU32(cmd.param3, gse::control::Servo::MAX_US, p3) ||
+            !paramToU32(cmd.param4, gse::control::Servo::MAX_US, p4)) {
+            return badParam();
+        }
+        return ctl.testPulse(static_cast<gse::control::TestOutput>(p1), p2, p3, p4);
+
+    case GSE_CMD_IGN_ARM:
+        if (!paramToU32(cmd.param1, gse::control::Igniter::MAX_ARM_MS, p1)) {
+            return badParam();
+        }
+        return ctl.ignArm(p1);
+
+    case GSE_CMD_IGN_FIRE:
+        if (!paramToU32(cmd.param1, gse::control::Servo::MAX_US, p1)) {
+            return badParam();
+        }
+        return ctl.ignFire(p1);
+
+    case GSE_CMD_IGN_OFF:
+        return ctl.ignOff();
+
+    case GSE_CMD_ALL_OFF:
+        return ctl.allOff();
+
+    case GSE_CMD_SAFE:
+        return ctl.safe();
+
+    default:
+        return {Outcome::Denied, Reason::BadParam};
+    }
+}
+
+bool isGseCommand(uint16_t command)
+{
+    return command >= GSE_CMD_SET_MODE && command <= GSE_CMD_SAFE;
+}
 
 }  // namespace
 
@@ -59,6 +163,7 @@ void MavlinkService::sendHeartbeat() {
 void MavlinkService::sendAck(
     uint16_t command,
     MAV_RESULT result,
+    int32_t reason,
     uint8_t target_system,
     uint8_t target_component
 ) {
@@ -66,6 +171,7 @@ void MavlinkService::sendAck(
 
     ack.command = command;
     ack.result = result;
+    ack.result_param2 = reason;
     ack.target_system = target_system;
     ack.target_component = target_component;
 
@@ -97,15 +203,38 @@ void MavlinkService::handleCommand(const mavlink_message_t& message) {
     }
 
     MAV_RESULT result = MAV_RESULT_UNSUPPORTED;
+    Reason reason = Reason::None;
 
-    if (cmd.command == MAV_CMD_DO_SET_SERVO) {
+    if (isGseCommand(cmd.command)) {
+        const Result outcome = runGseCommand(cmd);
+        result = toMavResult(outcome.outcome);
+        reason = outcome.reason;
+        if (!outcome.accepted()) {
+            LOG_WRN(
+                "Command %u refused: %s",
+                static_cast<unsigned int>(cmd.command),
+                gse::control::reasonText(outcome.reason)
+            );
+        }
+    } else if (cmd.command == MAV_CMD_DO_SET_SERVO) {
         if (cmd.param1 >= 1.0f && cmd.param1 <= static_cast<float>(MAX_SERVOS)) {
 
             const uint32_t servo_num = static_cast<uint32_t>(cmd.param1);
             const uint32_t pulse = static_cast<uint32_t>(cmd.param2);
+            // FILL/SRV belong to the GSE controller; raw control only in TEST.
+            const Result raw = gse::control::controller().checkRawServo(servo_num - 1);
 
             if (static_cast<float>(pulse) != cmd.param2) {
                 result = MAV_RESULT_DENIED;
+                reason = Reason::BadParam;
+            } else if (!raw.accepted()) {
+                LOG_WRN(
+                    "Servo %u command refused: %s",
+                    static_cast<unsigned int>(servo_num),
+                    gse::control::reasonText(raw.reason)
+                );
+                result = toMavResult(raw.outcome);
+                reason = raw.reason;
             } else {
                 const int ret = gse::bsp::servos[servo_num - 1]->setPulseWidth(pulse);
                 if (ret == 0) {
@@ -119,17 +248,20 @@ void MavlinkService::handleCommand(const mavlink_message_t& message) {
                 } else {
                     LOG_ERR("Servo PWM failed: %d", ret);
                     result = MAV_RESULT_FAILED;
+                    reason = Reason::HwError;
                 }
             }
         } else {
             LOG_WRN("Invalid servo command");
             result = MAV_RESULT_DENIED;
+            reason = Reason::BadParam;
         }
     }
 
     sendAck(
         cmd.command,
         result,
+        static_cast<int32_t>(reason),
         message.sysid,
         message.compid
     );
@@ -171,6 +303,9 @@ void MavlinkService::updateConnectionStatus() {
         LOG_INF("Ground station connected");
     } else {
         LOG_WRN("Ground station heartbeat timeout");
+        // Loss of an established link: HCR-5100 failsafe (FILL closed,
+        // SRV open to vent, IGN off and disarmed).
+        (void)gse::control::controller().safe();
     }
 }
 

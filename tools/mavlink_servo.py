@@ -57,9 +57,14 @@ def heartbeat_loop():
 SERVO_MIN_US = 500
 SERVO_NEUTRAL_US = 1500
 SERVO_MAX_US = 2500
+SERVO_COUNT = 4  # MAX_SERVOS in include/bsp.hpp
 
-def set_servo(pulse_us):
-    """Command the GSE servo and wait for acknowledgment."""
+def set_servo(servo_num, pulse_us):
+    """Command one GSE servo (1-SERVO_COUNT) and wait for acknowledgment."""
+
+    if not 1 <= servo_num <= SERVO_COUNT:
+        print(f"Servo number: 1-{SERVO_COUNT}")
+        return
 
     if not SERVO_MIN_US <= pulse_us <= SERVO_MAX_US:
         print(
@@ -82,12 +87,12 @@ def set_servo(pulse_us):
             GSE_COMPONENT_ID,
             command,
             0,
-            1,
+            servo_num,
             pulse_us,
             0, 0, 0, 0, 0,
         )
 
-    print(f"Servo command: {pulse_us} us")
+    print(f"Servo {servo_num} command: {pulse_us} us")
 
     deadline = time.monotonic() + 2.0
 
@@ -138,14 +143,16 @@ def main():
 
             parts = command.split()
 
-            if len(parts) == 2 and parts[0] == "servo":
+            if parts and parts[0] == "servo" and len(parts) in (2, 3):
                 try:
-                    pulse_us = int(parts[1])
-                    set_servo(pulse_us)
+                    # "servo <us>" keeps the old meaning: servo 1.
+                    servo_num = int(parts[1]) if len(parts) == 3 else 1
+                    pulse_us = int(parts[-1])
+                    set_servo(servo_num, pulse_us)
                 except ValueError:
-                    print("Invalid servo pulse width")
+                    print("Invalid servo number or pulse width")
             else:
-                print("Commands: servo <500-2500>, exit")
+                print(f"Commands: servo [1-{SERVO_COUNT}] <500-2500>, exit")
 
     except KeyboardInterrupt:
         print("\nStopping ground station")

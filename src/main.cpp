@@ -2,6 +2,7 @@
 
 #include "bsp.hpp"
 
+#include "control/gse_controller.hpp"
 #include "network/transport_manager.hpp"
 #include "network/mavlink_service.hpp"
 
@@ -18,6 +19,18 @@ int main() {
             bsp_result
         );
         return bsp_result;
+    }
+
+    using gse::control::GseController;
+    const int control_result = gse::control::controller().initialize(
+        *gse::bsp::servos[GseController::FILL_SERVO_INDEX],
+        *gse::bsp::servos[GseController::SRV_SERVO_INDEX],
+        gse::bsp::igniter
+    );
+
+    if (control_result != 0) {
+        LOG_ERR("GSE controller initialization failed: %d", control_result);
+        return control_result;
     }
 
     gse::bsp::setGreenLed(true);

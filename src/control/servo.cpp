@@ -53,4 +53,8 @@ int Servo::center() {
     return setPulseWidth(CENTER_US);
 }
 
+int Servo::home() {
+    return setPulseWidth(HOME_US);
+}
+
 } // namespace gse::control

@@ -12,12 +12,15 @@ public:
     static constexpr uint32_t MIN_US     = 500;
     static constexpr uint32_t CENTER_US  = 1500;
     static constexpr uint32_t MAX_US     = 2500;
+    // Boot / rest position: SERVO_HOME_US in the ESP-NOW vehicle.ino.
+    static constexpr uint32_t HOME_US    = 2500;
 
     [[nodiscard]] int initialize(const pwm_dt_spec& pwm);
     [[nodiscard]] int disable();
 
     [[nodiscard]] int setPulseWidth(uint32_t pulse_us);
     [[nodiscard]] int center();
+    [[nodiscard]] int home();
 
 private:
     pwm_dt_spec pwm_;
