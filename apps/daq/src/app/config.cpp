@@ -1,4 +1,5 @@
 #include "app/config.hpp"
+#include "app/system_log.hpp"
 
 #include <errno.h>
 #include <stdio.h>
@@ -212,4 +213,46 @@ int parse_thermocouple_config(
 
     output = candidate;
     return 0;
-} 
+}
+
+int load_tc_config(storage::SDCard& sd, ThermocoupleConfig& config)
+{
+    // Boot-only buffer; do not consume half of the 4 KB main stack.
+    static char text[THERMOCOUPLE_CONFIG_MAX_BYTES];
+    size_t length = 0;
+    int ret = sd.read_file("/SD:/config.ini", text, sizeof(text), length);
+    if (ret == -ENOENT) {
+        SYS_LOG_WRN("config.ini missing; using all four channels, Type K");
+        config = ThermocoupleConfig{};
+        return 0;
+    }
+    if (ret < 0) {
+        SYS_LOG_ERR(
+            "config.ini read failed (%d); thermocouple initialization skipped",
+            ret
+        );
+        return ret;
+    }
+
+    ConfigError error{};
+    ret = parse_thermocouple_config(text, length, config, error);
+    if (ret < 0) {
+        SYS_LOG_ERR(
+            "config.ini line %u: %s (errno: %d)",
+            static_cast<unsigned>(error.line),
+            error.message,
+            ret
+        );
+        return ret;
+    }
+    if (ret < 0) {
+        SYS_LOG_ERR(
+            "config.ini line %u: %s (errno: %d)",
+            static_cast<unsigned>(error.line),
+            error.message,
+            ret
+        );
+        return ret;
+    }
+    return 0;
+}

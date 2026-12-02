@@ -9,6 +9,8 @@ target_sources(app PRIVATE
     # Application
     src/app/fsm.cpp
     src/app/config.cpp
+    src/app/status_indicator.cpp
+    src/app/system_log.cpp
 
     # Drivers
     src/drivers/led.cpp

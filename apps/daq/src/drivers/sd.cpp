@@ -1,19 +1,16 @@
 #include "bsp.hpp"
+#include "app/system_log.hpp"
 #include "drivers/sd.hpp"
-
 #include "drivers/rtc.hpp"
 #include "drivers/utils/sample_csv.hpp"
 
 #include <zephyr/device.h>
 #include <zephyr/drivers/entropy.h>
 #include <zephyr/drivers/gpio.h>
-#include <zephyr/logging/log.h>
 
 #include <errno.h>
 #include <stdio.h>
 #include <string.h>
-
-LOG_MODULE_REGISTER(sd_logger, LOG_LEVEL_INF);
 
 namespace storage {
 namespace {
@@ -147,7 +144,7 @@ int SDCard::open_session_locked()
     }
     logs_ready_ = true;
     last_sync_ms_ = k_uptime_get();
-    LOG_INF("SD log session: %s", session_.directory);
+    SYS_LOG_INF("SD log session: %s", session_.directory);
     return 0;
 }
 
@@ -300,11 +297,6 @@ int SDCard::log(LogLevel level, const char* message)
     k_mutex_unlock(&mutex_);
     k_sem_give(&wake_);
     return 0;
-}
-
-int SDCard::log_startup()
-{
-    return log(LogLevel::Info, "DAQ firmware started");
 }
 
 int SDCard::write_batch_locked()
@@ -501,14 +493,11 @@ int SDCard::eject()
     if (ret == 0) {
         ret = fs_unmount(&mount_desc_);
         if (ret == 0) {
-            LOG_INF("SD card safely unmounted");
             mounted_ = false;
             logs_ready_ = false;
             session_ = {};
             dirty_sensor_ = false;
             dirty_system_ = false;
-        } else {
-            LOG_ERR("SD eject failed: %d", ret);
         }
     }
     record_error_locked(ret);

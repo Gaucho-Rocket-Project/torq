@@ -79,7 +79,6 @@ public:
     int flush();               // Drain queue and sync both files; may block.
     BufferStatus status();
     int log(LogLevel level, const char* message);
-    int log_startup();
     int enqueue(const SensorSample& sample); // Nonblocking, -ENOSPC if full
 
 private:

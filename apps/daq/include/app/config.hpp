@@ -16,4 +16,21 @@ int parse_thermocouple_config(
     ThermocoupleConfig& output,
     ConfigError& error);
 
+namespace storage {
+class SDCard;
+}
+
+/**
+ * @brief Load thermocouple configuration from storage.
+ *
+ * @param sd Initialized storage driver.
+ * @param config Output thermocouple configuration.
+ *
+ * @return 0 on success, negative errno on failure.
+ */
+int load_tc_config(
+    storage::SDCard& sd,
+    ThermocoupleConfig& config
+);
+
 #endif // APP_CONFIG_H

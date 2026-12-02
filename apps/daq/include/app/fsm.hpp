@@ -7,7 +7,13 @@
 #include <zephyr/kernel.h>
 #include <zephyr/smf.h>
 
+#include "app/telemetry.hpp"
 #include "drivers/led.hpp"
+
+class UART;
+class Thermocouples;
+class PressureTransducers;
+class ADXL345;
 
 /**
  * @brief Data acquisition application state machine.
@@ -32,9 +38,17 @@ public:
     /**
      * @brief Construct the application state machine.
      *
-     * @param led Board status LED.
+     * All referenced objects must remain valid for the
+     * lifetime of the FSM.
      */
-    explicit FSM(LED& led);
+    FSM(
+        LED& led,
+        UART& uart,
+        k_mutex& tx_mutex,
+        Thermocouples& thermocouples,
+        PressureTransducers& pressure,
+        ADXL345& accelerometer
+    );
 
     /**
      * @brief Initialize the application state machine.
@@ -89,7 +103,13 @@ private:
     Context ctx_{};
     LED& led_;
 
+    TelemetryTask telemetry_;
+    Thermocouples& thermocouples_;
+    PressureTransducers& pressure_;
+    ADXL345& accelerometer_;
+
     State state_ = State::IDLE;
+    bool idle_initialized_ = false;
     int last_error_ = 0;
 
     struct k_msgq event_queue_{};
@@ -100,6 +120,7 @@ private:
     bool next_event(Event& event);
     void transition(State state);
     void fail(int error);
+    int startup_fail(int error);
 
     // IDLE
     static void idle_entry(void* obj);

@@ -10,7 +10,6 @@
 namespace {
 K_MUTEX_DEFINE(bus_mutex);
 bool initialized = false;
-const spi_config* active_config = nullptr;
 
 int deselect()
 {
@@ -95,46 +94,82 @@ int spi_decoder::initialize(const char** failure_stage)
     return ret;
 }
 
-int spi_decoder::transfer(uint8_t address, const spi_config& config,
-                          uint8_t* tx, uint8_t* rx, size_t length, const char** failure_stage)
+int spi_decoder::transfer(
+    uint8_t address, 
+    const spi_config& config,
+    uint8_t* tx, 
+    uint8_t* rx, 
+    size_t length,
+    const char** failure_stage
+)
 {
-    if (failure_stage) { *failure_stage = "validate SPI transfer"; }
-    if (!supported_address(address) || tx == nullptr || rx == nullptr || length == 0) {
+    if (failure_stage) {
+        *failure_stage = "validate SPI transfer";
+    }
+
+    constexpr uint32_t required_flags = SPI_HOLD_ON_CS | SPI_LOCK_ON;
+    if (!supported_address(address) ||
+        tx == nullptr || rx == nullptr || length == 0 ||
+        (config.operation & required_flags) != required_flags) {
         return -EINVAL;
     }
+
     k_mutex_lock(&bus_mutex, K_FOREVER);
-    const char* stage = initialized ? "park decoder before transfer" : "SPI decoder not initialized";
+
+    const char* stage = initialized
+        ? "park decoder before transfer"
+        : "SPI decoder not initialized";
     int ret = initialized ? deselect() : -ENODEV;
-    if (ret == 0 && active_config != &config) {
-        // Zephyr configures SCK polarity inside spi_transceive(). Prime the
-        // controller with a dummy byte at idle Y15 before asserting real CS,
-        // so a mode change cannot create an extra clock edge at a sensor.
-        uint8_t dummy_tx = 0, dummy_rx = 0;
+    bool spi_attempted = false;
+
+    if (ret == 0) {
+        // Establish the target mode with every sensor deselected.
+        // HOLD_ON_CS keeps SPI enabled after this transfer.
+        uint8_t dummy_tx = 0;
+        uint8_t dummy_rx = 0;
+
         stage = "SPI mode setup at idle Y15";
+        spi_attempted = true;
         ret = exchange(config, &dummy_tx, &dummy_rx, 1);
-        if (ret == 0) {
-            active_config = &config;
-        }
     }
+
     if (ret == 0) {
         stage = "select decoder output";
         ret = select(address);
     }
+
     if (ret == 0) {
+        // Explicit margin for decoder propagation and CS setup.
+        k_busy_wait(1);
+
         stage = "SPI data transfer";
         ret = exchange(config, tx, rx, length);
     }
+
+    // Attempt deselection even after a selection or transfer failure.
+    // Preserve the original error if cleanup also fails.
     if (initialized) {
         const int idle_ret = deselect();
-        if (ret == 0) {
+        if (ret == 0 && idle_ret < 0) {
             stage = "deselect decoder output";
             ret = idle_ret;
         }
     }
-    if (failure_stage) { *failure_stage = ret < 0 ? stage : nullptr; }
-    if (ret < 0) {
-        active_config = nullptr;
+
+    // Release only after attempting to deselect the sensor.
+    // Also clean up when the priming transfer itself failed.
+    if (spi_attempted) {
+        const int release_ret = spi_release(bsp::sensor_spi, &config);
+        if (ret == 0 && release_ret < 0) {
+            stage = "release SPI controller";
+            ret = release_ret;
+        }
     }
+
+    if (failure_stage) {
+        *failure_stage = ret < 0 ? stage : nullptr;
+    }
+
     k_mutex_unlock(&bus_mutex);
     return ret;
 }
