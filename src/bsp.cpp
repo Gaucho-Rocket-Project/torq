@@ -10,22 +10,12 @@ LOG_MODULE_REGISTER(bsp, LOG_LEVEL_INF);
 namespace gse::bsp {
 
 ::gse::control::Servo servo1;
-::gse::control::Servo servo2;
-::gse::control::Servo servo3;
-::gse::control::Servo servo4;
-::gse::control::Servo* servos[MAX_SERVOS] = {&servo1, &servo2, &servo3, &servo4};
-
-::gse::control::Igniter igniter;
+::gse::control::Servo* servos[MAX_SERVOS] = {&servo1};
 
 namespace {
 
-static const gpio_dt_spec ign_gpio = GPIO_DT_SPEC_GET(DT_PATH(zephyr_user), ign_gpios);
-
 static const pwm_dt_spec servo_pwm[MAX_SERVOS] = {
-    PWM_DT_SPEC_GET(DT_NODELABEL(servo_pwm1)),
-    PWM_DT_SPEC_GET(DT_NODELABEL(servo_pwm2)),
-    PWM_DT_SPEC_GET(DT_NODELABEL(servo_pwm3)),
-    PWM_DT_SPEC_GET(DT_NODELABEL(servo_pwm4))
+    PWM_DT_SPEC_GET(DT_NODELABEL(servo_pwm1))
 };
 
 
@@ -54,14 +44,6 @@ int initialize()
 
     LOG_INF("Initializing %s", Board::NAME);
 
-    // Igniter output LOW before anything else (vehicle.ino forces IGN_PIN LOW
-    // first; the PE13 pull-down covers the time before this line runs).
-    int ret = igniter.initialize(ign_gpio);
-    if (ret != 0) {
-        LOG_ERR("IGN output initialization failed: %d", ret);
-        return ret;
-    }
-
     for (int i = 0; i < MAX_SERVOS; ++i) {
         if (!pwm_is_ready_dt(&servo_pwm[i])) {
             LOG_ERR("Servo PWM %d device not ready", i+1);
@@ -79,7 +61,7 @@ int initialize()
         return -ENODEV;
     }
 
-    ret = gpio_pin_configure_dt(
+    int ret = gpio_pin_configure_dt(
         &green_led,
         GPIO_OUTPUT_INACTIVE
     );
@@ -107,12 +89,10 @@ int initialize()
         }
     }
 
-    // Boot position: every servo to HOME_US (2500 us), the ESP-NOW
-    // vehicle.ino SERVO_HOME_US rest position, instead of no pulse.
     for (int i = 0; i < MAX_SERVOS; ++i) {
-        ret = servos[i]->home();
+        ret = pwm_set_pulse_dt(&servo_pwm[i], 0);
         if (ret != 0) {
-            LOG_ERR("Servo %d home position failed: %d", i+1, ret);
+            LOG_ERR("Servo %d PWM initialization failed", i+1);
             return ret;
         }
     }

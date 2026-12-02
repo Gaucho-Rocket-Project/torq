@@ -13,8 +13,6 @@ target_sources(app PRIVATE
     src/main.cpp
     src/bsp.cpp
     src/control/servo.cpp
-    src/control/igniter.cpp
-    src/control/gse_controller.cpp
     # Shell
     src/shell/servo_shell.cpp
     # Network

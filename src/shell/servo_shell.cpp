@@ -1,4 +1,3 @@
-#include "control/gse_controller.hpp"
 #include "control/servo.hpp"
 #include "bsp.hpp"
 
@@ -29,15 +28,6 @@ static int cmd_servo(const struct shell* sh, size_t argc, char** argv)
     if (servo == nullptr) {
         shell_error(sh, "Servo %lu not configured", servo_num);
         return -ENODEV;
-    }
-
-    // Same rule as MAV_CMD_DO_SET_SERVO: FILL/SRV belong to the GSE
-    // controller, and raw servo control is TEST only.
-    const ::gse::control::Result raw =
-        ::gse::control::controller().checkRawServo(servo_num - 1);
-    if (!raw.accepted()) {
-        shell_error(sh, "Servo %lu: %s", servo_num, ::gse::control::reasonText(raw.reason));
-        return -EPERM;
     }
 
     // Disable selected servo.

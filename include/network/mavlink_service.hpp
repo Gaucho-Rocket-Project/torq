@@ -54,14 +54,12 @@ private:
      *
      * @param command MAVLink command identifier.
      * @param result Command execution result.
-     * @param reason GSE_REJECT_REASON, sent in result_param2 (0 = none).
      * @param target_system System ID of the command sender.
      * @param target_component Component ID of the sender.
      */
     void sendAck(
         uint16_t command,
         MAV_RESULT result,
-        int32_t reason,
         uint8_t target_system,
         uint8_t target_component
     );
@@ -87,8 +85,6 @@ private:
      *
      * Checks whether the most recent ground station
      * heartbeat has expired and updates the status LED.
-     * Losing an established connection applies the GSE
-     * safe state (GseController::safe()).
      */
     void updateConnectionStatus();
 
