@@ -2,6 +2,17 @@ cmake_minimum_required(VERSION 3.20.0)
 find_package(Zephyr REQUIRED HINTS $ENV{ZEPHYR_BASE})
 project(torq_daq)
 
+set(TORQ_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../..")
+
+add_subdirectory(
+    "${TORQ_ROOT}/shared/drivers"
+    "${CMAKE_CURRENT_BINARY_DIR}/shared/drivers"
+)
+
+target_link_libraries(app PRIVATE
+    torq_drivers
+)
+
 target_sources(app PRIVATE
     src/main.cpp
     src/bsp.cpp
@@ -14,7 +25,6 @@ target_sources(app PRIVATE
 
     # Drivers
     src/drivers/led.cpp
-    src/drivers/uart.cpp
     src/drivers/sd.cpp
     src/drivers/rtc.cpp
     src/drivers/spi_decoder.cpp

@@ -1,5 +1,5 @@
 #include "app/rtc_uart.hpp"
-#include "drivers/uart.hpp"
+#include "uart.hpp"
 #include "drivers/rtc.hpp"
 #include "drivers/sd.hpp"
 

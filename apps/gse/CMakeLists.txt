@@ -6,6 +6,15 @@ project(torq_gse LANGUAGES C CXX)
 
 set(TORQ_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../..")
 
+add_subdirectory(
+    "${TORQ_ROOT}/shared/drivers"
+    "${CMAKE_CURRENT_BINARY_DIR}/shared/drivers"
+)
+
+target_link_libraries(app PRIVATE
+    torq_drivers
+)
+
 target_include_directories(app PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/include
     ${TORQ_ROOT}/generated/mavlink

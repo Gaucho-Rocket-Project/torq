@@ -1,6 +1,6 @@
 
 #include "app/telemetry.hpp"
-#include "drivers/uart.hpp"
+#include "uart.hpp"
 
 #include <zephyr/sys/util.h>
 #include <zephyr/logging/log.h>

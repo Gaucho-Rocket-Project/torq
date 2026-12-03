@@ -1,39 +1,39 @@
+#include <zephyr/kernel.h>
+#include <zephyr/device.h>
+#include <zephyr/drivers/uart.h>
 #include <zephyr/logging/log.h>
 
-#include "bsp.hpp"
+#include <errno.h>
 
-#include "network/transport_manager.hpp"
-#include "network/mavlink_service.hpp"
+LOG_MODULE_REGISTER(uart_test, LOG_LEVEL_INF);
 
-LOG_MODULE_REGISTER(gse, LOG_LEVEL_INF);
+namespace {
 
-int main() {
-    LOG_INF("GSE Firmware Starting");
+const struct device* const uart =
+    DEVICE_DT_GET(DT_ALIAS(test_uart));
 
-    const int bsp_result = gse::bsp::initialize();
+constexpr char message[] = "Hello World!\r\n";
 
-    if (bsp_result != 0) {
-        LOG_ERR(
-            "BSP initialization failed: %d",
-            bsp_result
-        );
-        return bsp_result;
+} // namespace
+
+int main()
+{
+    LOG_INF("UART polling test starting");
+
+    if (!device_is_ready(uart)) {
+        LOG_ERR("UART device not ready");
+        return -ENODEV;
     }
 
-    gse::bsp::setGreenLed(true);
-    gse::bsp::setYellowLed(false);
+    LOG_INF("UART initialized");
 
-    gse::network::TransportManager transports;
+    while (true) {
+        for (size_t i = 0; i < sizeof(message) - 1; ++i) {
+            uart_poll_out(uart, message[i]);
+        }
 
-    const int network_result = transports.initialize();
-
-    if (network_result != 0) {
-        LOG_ERR("No transport available: %d", network_result);
-        return network_result;
+        k_msleep(1000);
     }
 
-    LOG_INF("Using %s", transports.active()->name());
-
-    gse::network::MavlinkService service(transports);
-    service.run();
+    return 0;
 }

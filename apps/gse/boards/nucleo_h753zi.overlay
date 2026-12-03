@@ -47,3 +47,9 @@
 &spi1 {
     status = "disabled";
 };
+
+/ {
+    aliases {
+        test-uart = &lpuart1;
+    };
+};

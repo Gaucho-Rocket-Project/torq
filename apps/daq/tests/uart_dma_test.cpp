@@ -1,7 +1,7 @@
 // c++ -std=c++17 -Wall -Wextra -Werror -Itests/uart/fakes -Iinclude \
 //   tests/uart_dma_test.cpp src/drivers/uart.cpp -o /tmp/uart_dma_test && /tmp/uart_dma_test
 #include <fake_uart.hpp>
-#include "drivers/uart.hpp"
+#include "uart.hpp"
 #include <iostream>
 #include <string>
 

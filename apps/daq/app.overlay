@@ -18,6 +18,7 @@
     aliases {
         led0 = &hotfire_led;
         telemetry-uart = &usart1;
+        test-uart = &usart3;
     };
 
     chosen {
@@ -56,9 +57,25 @@
     ranges = <0 0x08000000 0x00080000>;
 };
 
+&usart3 {
+    /* USART3 request 2: DMA1 channels 2 (TX) and 3 (RX). */
+    dmas = <&dma1 2 2 (STM32_DMA_PERIPH_TX | STM32_DMA_PRIORITY_HIGH)>,
+           <&dma1 3 2 (STM32_DMA_PERIPH_RX | STM32_DMA_PRIORITY_HIGH)>;
+    dma-names = "tx", "rx";
+
+    /* USART3: PB10 TX, PB11 RX (AF7). */
+    pinctrl-0 = <
+        &usart3_tx_pb10
+        &usart3_rx_pb11
+    >;
+
+    pinctrl-names = "default";
+    current-speed = <115200>;
+    status = "okay";
+};
+
 /* Disable Nucleo-only peripherals/pins for this initial bring-up. */
 &usart2 { status = "disabled"; };
-&usart3 { status = "disabled"; };
 &lpuart1 { status = "disabled"; };
 &spi1 { status = "disabled"; };
 &i2c1 { status = "disabled"; };

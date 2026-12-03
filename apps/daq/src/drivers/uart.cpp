@@ -1,4 +1,4 @@
-#include "drivers/uart.hpp"
+#include "uart.hpp"
 
 #include <zephyr/drivers/uart.h>
 #include <zephyr/logging/log.h>
