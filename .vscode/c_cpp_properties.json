@@ -1,0 +1,114 @@
+{
+    "configurations": [
+        {
+            "name": "Zephyr DAQ",
+            "compileCommands": [
+                "${workspaceFolder}/build/daq/compile_commands.json",
+                "${workspaceFolder}/build/gse/compile_commands.json"
+            ],
+            "compilerPath": "${env:HOME}/zephyr-sdk-1.0.1/gnu/arm-zephyr-eabi/bin/arm-zephyr-eabi-g++",
+            "compilerArgs": [
+                "-mcpu=cortex-m4",
+                "-mthumb"
+            ],
+            "intelliSenseMode": "gcc-arm",
+            "cStandard": "c99",
+            "cppStandard": "c++17",
+            "includePath": [
+                "${workspaceFolder}/apps/daq/include",
+                "${env:HOME}/zephyrproject/zephyr/include",
+                "${workspaceFolder}/build/daq/zephyr/include/generated",
+                "${env:HOME}/zephyrproject/zephyr/soc/st/stm32",
+                "${env:HOME}/zephyrproject/zephyr/lib/libc/picolibc/include",
+                "${env:HOME}/zephyrproject/zephyr/soc/st/stm32/common",
+                "${env:HOME}/zephyrproject/zephyr/drivers",
+                "${env:HOME}/zephyrproject/zephyr/soc/st/stm32/stm32l4x",
+                "${env:HOME}/zephyrproject/zephyr/subsys/portability/posix/c_lib_ext/getopt",
+                "${env:HOME}/zephyrproject/zephyr/drivers/usb/common/stm32",
+                "${env:HOME}/zephyrproject/zephyr/modules/cmsis_6",
+                "${env:HOME}/zephyrproject/modules/hal/cmsis_6/CMSIS/Core/Include",
+                "${env:HOME}/zephyrproject/modules/hal/stm32/stm32cube/stm32l4xx/soc",
+                "${env:HOME}/zephyrproject/modules/hal/stm32/stm32cube/stm32l4xx/drivers/include",
+                "${env:HOME}/zephyrproject/modules/hal/stm32/stm32cube/common_ll/include",
+                "${env:HOME}/zephyrproject/zephyr/modules/fatfs",
+                "${env:HOME}/zephyrproject/modules/fs/fatfs/include",
+                "${env:HOME}/zephyrproject/zephyr/lib/libc/common/include"
+            ],
+            "defines": [
+                "CORE_CM4",
+                "K_HEAP_MEM_POOL_SIZE=0",
+                "PICOLIBC_LONG_LONG_PRINTF_SCANF",
+                "STM32L496xx",
+                "USE_FULL_LL_DRIVER",
+                "USE_HAL_DMA_MODULE=1",
+                "USE_HAL_DRIVER",
+                "ZEPHYR_CONFIG_OVERRIDE=zephyr_fatfs_config.h",
+                "_POSIX_THREAD_SAFE_FUNCTIONS=200809L",
+                "__LINUX_ERRNO_EXTENSIONS__",
+                "__PROGRAM_START",
+                "__ZEPHYR__=1"
+            ],
+            "forcedInclude": [
+                "${workspaceFolder}/build/daq/zephyr/include/generated/zephyr/autoconf.h",
+                "${env:HOME}/zephyrproject/zephyr/include/zephyr/toolchain/zephyr_stdint.h"
+            ]
+        },
+        {
+            "name": "Zephyr GSE",
+            "compileCommands": [
+                "${workspaceFolder}/build/gse/compile_commands.json",
+                "${workspaceFolder}/build/daq/compile_commands.json"
+            ],
+            "compilerPath": "${env:HOME}/zephyr-sdk-1.0.1/gnu/arm-zephyr-eabi/bin/arm-zephyr-eabi-g++",
+            "compilerArgs": [
+                "-mcpu=cortex-m7",
+                "-mthumb"
+            ],
+            "intelliSenseMode": "gcc-arm",
+            "cStandard": "c99",
+            "cppStandard": "c++17",
+            "includePath": [
+                "${workspaceFolder}/apps/gse/include",
+                "${workspaceFolder}/generated/mavlink",
+                "${env:HOME}/zephyrproject/zephyr/include",
+                "${workspaceFolder}/build/gse/zephyr/include/generated",
+                "${env:HOME}/zephyrproject/zephyr/soc/st/stm32",
+                "${env:HOME}/zephyrproject/zephyr/lib/libc/picolibc/include",
+                "${env:HOME}/zephyrproject/zephyr/soc/st/stm32/common",
+                "${env:HOME}/zephyrproject/zephyr/drivers",
+                "${env:HOME}/zephyrproject/zephyr/soc/st/stm32/stm32h7x",
+                "${env:HOME}/zephyrproject/zephyr/subsys/portability/posix/c_lib_ext/getopt",
+                "${env:HOME}/zephyrproject/zephyr/subsys/net/l2",
+                "${env:HOME}/zephyrproject/zephyr/subsys/shell/modules/kernel_service",
+                "${env:HOME}/zephyrproject/zephyr/modules/cmsis_6",
+                "${env:HOME}/zephyrproject/modules/hal/cmsis_6/CMSIS/Core/Include",
+                "${env:HOME}/zephyrproject/modules/hal/stm32/stm32cube/stm32h7xx/soc",
+                "${env:HOME}/zephyrproject/modules/hal/stm32/stm32cube/stm32h7xx/drivers/include",
+                "${env:HOME}/zephyrproject/modules/hal/stm32/stm32cube/common_ll/include",
+                "${env:HOME}/zephyrproject/zephyr/lib/libc/common/include",
+                "${env:HOME}/zephyrproject/zephyr/lib/cpp/minimal/include"
+            ],
+            "defines": [
+                "CORE_CM7",
+                "HSE_VALUE=8000000",
+                "K_HEAP_MEM_POOL_SIZE=280",
+                "NET_ETH_MCAST_FILTER_COUNT=1",
+                "PICOLIBC_DOUBLE_PRINTF_SCANF",
+                "STM32H753xx",
+                "USE_FULL_LL_DRIVER",
+                "USE_HAL_DMA_MODULE=0",
+                "USE_HAL_DRIVER",
+                "ZVFS_OPEN_SIZE=7",
+                "_POSIX_THREAD_SAFE_FUNCTIONS=200809L",
+                "__LINUX_ERRNO_EXTENSIONS__",
+                "__PROGRAM_START",
+                "__ZEPHYR__=1"
+            ],
+            "forcedInclude": [
+                "${workspaceFolder}/build/gse/zephyr/include/generated/zephyr/autoconf.h",
+                "${env:HOME}/zephyrproject/zephyr/include/zephyr/toolchain/zephyr_stdint.h"
+            ]
+        }
+    ],
+    "version": 4
+}
