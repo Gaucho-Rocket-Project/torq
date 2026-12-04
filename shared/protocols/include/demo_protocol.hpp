@@ -6,32 +6,60 @@
 
 namespace protocol {
 
-enum class Message : uint8_t {
+enum class MessageType : uint8_t {
     UNKNOWN = 0,
-    PING,
-    PONG,
-    DEMO_ON,
-    DEMO_OFF,
-    ACK,
-    NACK
+    REQUEST,
+    ACCEPTED,
+    COMPLETED,
+    FAILED,
+    REJECTED
+};
+
+enum class Result : uint8_t {
+    NONE = 0,
+    SUCCESS,
+    INVALID_REQUEST,
+    INVALID_STATE,
+    INTERNAL_ERROR
 };
 
 /**
- * @brief Convert a message into its text representation.
- *
- * @param message Message to encode.
- * @return Null-terminated message string.
+ * @brief Represents a simulated operation result.
  */
-const char* encode(Message message);
+struct Message {
+    uint32_t request_id;
+    MessageType type;
+    Result result;
+};
 
 /**
- * @brief Decode a complete text message.
- *
- * @param data Input message.
- * @param length Input message length.
- * @return Decoded message or Message::UNKNOWN.
+ * @brief Return the textual name of a message type.
  */
-Message decode(const char* data, size_t length);
+const char* to_string(MessageType type);
+
+/**
+ * @brief Return the textual name of a result.
+ */
+const char* to_string(Result result);
+
+/**
+ * @brief Serialize a message into a text buffer.
+ *
+ * @return Number of bytes written, excluding null terminator,
+ *         or a negative value on failure.
+ */
+int encode(const Message& message,
+           char* buffer,
+           size_t capacity);
+
+/**
+ * @brief Deserialize a complete text message.
+ *
+ * @return True if the message was successfully decoded.
+ */
+bool decode(const char* buffer,
+            size_t length,
+            Message& message);
 
 } // namespace protocol
 
