@@ -27,12 +27,14 @@ public:
         IDLE,
         LOGGING,
         STOPPING,
-        ERROR
+        ERROR,
+        EJECTED
     };
 
     enum class Event : uint8_t {
         START_LOGGING,
-        STOP_LOGGING
+        STOP_LOGGING,
+        EJECT_SD
     };
 
     /**
@@ -88,7 +90,7 @@ public:
 
 private:
     static constexpr std::size_t EVENT_QUEUE_SIZE = 8;
-    static constexpr std::size_t STATE_COUNT = 4;
+    static constexpr std::size_t STATE_COUNT = 5;
 
     static constexpr std::size_t to_index(State state)
     {

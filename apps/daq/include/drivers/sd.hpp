@@ -69,6 +69,9 @@ public:
     SDCard& operator=(const SDCard&) = delete;
 
     int initialize();
+    int ready() const {
+        return initialized_;
+    }
     int card_present() const;  // 1=inserted, 0=absent, <0=error
     int mount();
     // Read a complete file while preventing eject through this SD owner.

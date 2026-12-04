@@ -5,6 +5,13 @@ project(torq_daq)
 set(TORQ_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../..")
 
 add_subdirectory(
+    "${TORQ_ROOT}/shared/protocols"
+    "${CMAKE_CURRENT_BINARY_DIR}/shared/protocols"
+)
+
+target_link_libraries(app PRIVATE torq_protocols)
+
+add_subdirectory(
     "${TORQ_ROOT}/shared/drivers"
     "${CMAKE_CURRENT_BINARY_DIR}/shared/drivers"
 )
@@ -40,7 +47,7 @@ target_sources(app PRIVATE
 
     # Tasks
     src/app/telemetry.cpp
-    src/app/rtc_uart.cpp
+    src/app/fsm_uart.cpp
     src/app/sensor_logging.cpp
 )
 

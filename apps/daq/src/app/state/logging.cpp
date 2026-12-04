@@ -43,7 +43,9 @@ smf_state_result FSM::logging_run(void* obj)
         return SMF_EVENT_HANDLED;
     }
 
-    if (event == Event::STOP_LOGGING) {
+    if (event == Event::EJECT_SD) {
+        app.transition(State::STOPPING);
+    } else if (event == Event::STOP_LOGGING) {
         const int ret = sensor_logging::stop();
 
         if (ret < 0) {

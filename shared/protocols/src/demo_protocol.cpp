@@ -52,6 +52,17 @@ const char* to_string(Result result)
     }
 }
 
+const char* to_string(Command command)
+{
+    switch (command) {
+    case Command::NONE: return "NONE";
+    case Command::START_LOGGING: return "START_LOGGING";
+    case Command::STOP_LOGGING: return "STOP_LOGGING";
+    case Command::EJECT_SD: return "EJECT_SD";
+    default: return "UNKNOWN";
+    }
+}
+
 bool valid_combination(MessageType type, Result result)
 {
     switch (type) {
@@ -95,13 +106,24 @@ int encode(const Message& message,
         return -EINVAL;
     }
 
+    const bool has_command = message.command != Command::NONE;
+    if (has_command &&
+        (message.type != MessageType::REQUEST ||
+         (message.command != Command::START_LOGGING &&
+          message.command != Command::STOP_LOGGING &&
+          message.command != Command::EJECT_SD))) {
+        return -EINVAL;
+    }
+
     const int length = snprintf(
         buffer,
         capacity,
-        "%lu,%s,%s\n",
+        "%lu,%s,%s%s%s\n",
         static_cast<unsigned long>(message.request_id),
         to_string(message.type),
-        to_string(message.result)
+        to_string(message.result),
+        has_command ? "," : "",
+        has_command ? to_string(message.command) : ""
     );
 
     if (length < 0) {
@@ -134,9 +156,10 @@ bool decode(const char* buffer,
         }
     }
 
-    // Find the two field separators.
+    // Find two required separators and an optional command separator.
     size_t first = length;
     size_t second = length;
+    size_t third = length;
 
     for (size_t i = 0; i < length; ++i) {
         if (buffer[i] == ',') {
@@ -144,6 +167,8 @@ bool decode(const char* buffer,
                 first = i;
             } else if (second == length) {
                 second = i;
+            } else if (third == length) {
+                third = i;
             } else {
                 return false;
             }
@@ -155,7 +180,8 @@ bool decode(const char* buffer,
         first == length ||
         second == length ||
         second == first + 1 ||
-        second + 1 == length) {
+        second + 1 >= third ||
+        (third < length && third + 1 == length)) {
         return false;
     }
 
@@ -217,7 +243,7 @@ bool decode(const char* buffer,
 
     for (const auto candidate : results) {
         if (matches(buffer + second + 1,
-                    length - second - 1,
+                    third - second - 1,
                     to_string(candidate))) {
             result = candidate;
             found = true;
@@ -229,8 +255,28 @@ bool decode(const char* buffer,
         return false;
     }
 
+    Command command = Command::NONE;
+    if (third < length) {
+        if (type != MessageType::REQUEST) {
+            return false;
+        }
+        constexpr Command commands[] = {
+            Command::START_LOGGING, Command::STOP_LOGGING, Command::EJECT_SD
+        };
+        for (const auto candidate : commands) {
+            if (matches(buffer + third + 1, length - third - 1,
+                        to_string(candidate))) {
+                command = candidate;
+                break;
+            }
+        }
+        if (command == Command::NONE) {
+            return false;
+        }
+    }
+
     // Only modify the output after validation succeeds.
-    message = Message{id, type, result};
+    message = Message{id, type, result, command};
 
     return true;
 }

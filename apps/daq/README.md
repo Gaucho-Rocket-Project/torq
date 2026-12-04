@@ -93,7 +93,7 @@ The firmware reports startup fault codes after a 200 ms conversion wait. Input o
 
 Run `daq tc` for a single reading, or `daq tc_live` for a continuously refreshed display of all four channels. The live view shows the same internal temperature, thermocouple temperature/connection status, and fault fields, refreshing approximately once per second. Press **Enter** or **Ctrl+C** to stop and return to the shell prompt.
 
-Use an ANSI/VT100-compatible terminal (such as `screen`) with at least 26 rows and 60 columns. The live view uses the alternate screen, preserving the previous terminal contents when you exit. Sensor acquisition/logging and USART1 RTC commands continue running; exit the live view before entering another USB shell command.
+Use an ANSI/VT100-compatible terminal (such as `screen`) with at least 26 rows and 60 columns. The live view uses the alternate screen, preserving the previous terminal contents when you exit. Sensor acquisition/logging and USART3 FSM commands continue running; exit the live view before entering another USB shell command.
 
 The USB shell runs at priority 6, below sensor acquisition (1/3/5) and above the
 SD writer (7), so continuous SD formatting does not take precedence over typing.
@@ -263,35 +263,68 @@ Failed reads leave that channel's raw/current cells blank. `daq log status` repo
 
 Pressure in psi/bar requires each transducer's rated range; the 130 Ω resistor determines current conversion only. Once the sensor range is known, use `pressure = minimum + (current_ua - 4000) * (maximum - minimum) / 16000`. No pressure range is assumed by the firmware.
 
-## Set the RTC from another board
+## Control the FSM over UART
 
-Connect the other board's TX to **USART1 RX (PA10)**, its RX to **USART1 TX (PA9)**, and share ground. Use **3.3 V UART, 115200 baud, 8 data bits, no parity, 1 stop bit, no flow control**. This interface works independently of the USB shell.
+The main application initializes storage, sensors, and the FSM, then runs the UART
+receiver and FSM in the same thread. Commands and heartbeat telemetry use **USART3**:
+**PB10 TX / PB11 RX**, `test-uart`, **115200 baud, 8N1, 3.3 V**, shared ground.
+Connect the adapter TX to PB11 and adapter RX to PB10. USB is the diagnostic console.
 
-Commands are case-sensitive ASCII lines terminated by LF (`\n`); CRLF (`\r\n`) is also accepted. Set the **current UTC time** with a required trailing `Z`. Example exchange:
+Send case-sensitive CSV lines terminated by LF or CRLF. Requests add a fourth
+command field; replies retain the existing three-field format:
 
 ```text
-Other board -> DAQ: RTC SET 2026-11-11T18:30:45Z\n
-DAQ -> Other board: RTC OK 2026-11-11T18:30:45Z\r\n
+GSE -> DAQ: 42,REQUEST,NONE,START_LOGGING\n
+DAQ -> GSE: 42,ACCEPTED,NONE\n
+DAQ -> GSE: 42,COMPLETED,SUCCESS\n
 
-Other board -> DAQ: RTC GET\n
-DAQ -> Other board: RTC TIME 2026-11-11T18:30:46Z\r\n
+GSE -> DAQ: 43,REQUEST,NONE,STOP_LOGGING\n
+DAQ -> GSE: 43,ACCEPTED,NONE\n
+DAQ -> GSE: 43,COMPLETED,SUCCESS\n
+
+GSE -> DAQ: 44,REQUEST,NONE,EJECT_SD\n
+DAQ -> GSE: 44,ACCEPTED,NONE\n
+DAQ -> GSE: 44,COMPLETED,SUCCESS\n
 ```
 
-The `SET` acknowledgment confirms that the RTC driver accepted the supplied time. `GET` reads the current hardware calendar, or replies `RTC TIME UNSET` when it cannot read a valid time. Supported years are 2000–2099; invalid dates, leap days, times, trailing text, and oversized commands are rejected without changing the RTC.
+`START_LOGGING` posts `FSM::Event::START_LOGGING` from IDLE or EJECTED;
+`STOP_LOGGING` posts `FSM::Event::STOP_LOGGING` only from LOGGING. `ACCEPTED`
+means the event was queued. For start/stop, `COMPLETED` means the FSM reached LOGGING or IDLE
+without an operation error; it does not promise that every sensor sample has
+already reached the SD card. An operation or event-queue failure returns
+`FAILED,INTERNAL_ERROR`. Wrong-state and concurrent requests return
+`REJECTED,INVALID_STATE`. A three-field request without a command returns
+`REJECTED,INVALID_REQUEST`. Non-request messages are ignored.
 
-| Reply | Meaning |
-| --- | --- |
-| `RTC ERR INVALID_COMMAND` | Malformed, unknown, or overlong command; maximum line length is 47 bytes before LF, including optional CR. |
-| `RTC ERR SET_FAILED <negative errno>` | The RTC device could not accept the update. |
-| `RTC ERR RX_OVERFLOW` | UART data was lost or had a receive error. Send a blank LF to resynchronize, then retry the command. |
+`EJECT_SD` is accepted from IDLE, LOGGING, or EJECTED. It posts an FSM event
+and enters STOPPING, waits for acquisition workers to stop, drains and syncs SD
+buffers, closes both log files, and unmounts the card. Only then does the FSM enter
+EJECTED and send `COMPLETED,SUCCESS`. **Wait for that reply before removing the
+card.** A stop or storage failure sends `FAILED,INTERNAL_ERROR`; ejection has not
+been confirmed. Requests during STOPPING or ERROR are rejected. A new
+`START_LOGGING` request after ejection mounts the inserted card and opens a new
+session. Ejection never formats the card.
 
-Replies end in CRLF. The existing `heartbeat` line continues once per second on USART1; the peer should ignore it while waiting for an `RTC` reply. Send one command at a time and retry after a timeout if startup or SD activity delays the response. USART1 uses DMA reception with two 128-byte buffers feeding a 512-byte software receive ring. A transmit queue keeps heartbeat and RTC replies in separate complete messages. Raw byte echo is replaced by the RTC command handler.
+Send one request at a time with a new ID for each operation. Retrying the latest
+accepted request with the same ID and command replays its latest status without
+posting another event. Reusing that ID with another command is rejected. Only
+the latest accepted request is retained, in RAM; older IDs and resets are not
+covered by duplicate suppression. Do not resend older operations after submitting
+a new one. The existing `heartbeat` line still arrives once per second; ignore
+it while waiting for a protocol reply.
 
-Successful UART time updates are recorded in `system.log`. They do not start sensor acquisition. Re-send time after power loss and periodically as needed to correct LSI clock drift.
+Frames must be shorter than 128 bytes including the terminator. Malformed,
+unknown-command, or oversized frames are discarded and logged over the console.
+Receive loss discards input through the next LF. After a receive error or timeout,
+send a blank LF to resynchronize and retry the current request. UART queue admission
+is not delivery confirmation, so use the matching reply ID to track the outcome.
+
+The RTC UART command handler has been removed. The RTC driver still supplies
+log timestamps; `RTC GET` and `RTC SET` are no longer UART commands.
 
 ## SPI and UART DMA
 
-The overlay assigns independent DMA channels to SPI2 and USART1:
+The overlay assigns independent DMA channels to SPI2, USART1, and USART3:
 
 | Peripheral | Direction | DMA controller / channel | Request |
 | --- | --- | --- | --- |
@@ -299,16 +332,18 @@ The overlay assigns independent DMA channels to SPI2 and USART1:
 | SPI2 | TX | DMA1 / 5 | 1 |
 | USART1 | TX | DMA2 / 6 | 2 |
 | USART1 | RX | DMA2 / 7 | 2 |
+| USART3 | TX | DMA1 / 2 | 2 |
+| USART3 | RX | DMA1 / 3 | 2 |
 
-`CONFIG_DMA`, `CONFIG_SPI_STM32_DMA`, and `CONFIG_UART_ASYNC_API` enable these paths. The USB CDC shell continues using the interrupt UART API on its own device. USART1 exclusively uses the asynchronous API; do not also register an interrupt callback on USART1. See [Zephyr UART APIs](https://docs.zephyrproject.org/latest/hardware/peripherals/uart.html) and [ST's STM32L4 DMA overview](https://www.st.com/resource/en/product_training/stm32l4_system_dma.pdf).
+`CONFIG_DMA`, `CONFIG_SPI_STM32_DMA`, and `CONFIG_UART_ASYNC_API` enable these paths. The USB CDC shell continues using the interrupt UART API on its own device. The active USART3 command interface uses the asynchronous API; do not also register an interrupt callback on USART3. See [Zephyr UART APIs](https://docs.zephyrproject.org/latest/hardware/peripherals/uart.html) and [ST's STM32L4 DMA overview](https://www.st.com/resource/en/product_training/stm32l4_system_dma.pdf).
 
 SPI2 keeps the synchronous `spi_transceive()` interface: the calling thread waits for DMA completion while other threads can run. The shared SPI decoder selection and mutex remain held until the transaction finishes, keeping the existing stack-based transfer buffers valid. DMA does not increase the thermocouple SPI clock or the MAX31856 conversion rate; setup and interrupt overhead can outweigh the benefit for short register reads.
 
-`UART::write()` copies messages into an eight-entry queue (maximum 128 bytes each), with one additional persistent active DMA message. It returns immediately after queue admission: `0` means accepted, `-ENOSPC` means full, and `-EMSGSIZE` means too long. Transmission failures and rejected RTC replies/heartbeats are reported through Zephyr logging. Messages that fail to start or abort are dropped; the peer should discard an incomplete reply and retry after a timeout. The active buffer is retained until completion or abort, and the TX timeout is 100 ms.
+`UART::write()` copies messages into an eight-entry queue (maximum 128 bytes each), with one additional persistent active DMA message. It returns immediately after queue admission: `0` means accepted, `-ENOSPC` means full, and `-EMSGSIZE` means too long. Transmission failures and rejected FSM replies/heartbeats are reported through Zephyr logging. Messages that fail to start or abort are dropped; the peer should discard an incomplete reply and retry after a timeout. The active buffer is retained until completion or abort, and the TX timeout is 100 ms.
 
-RX uses a 1 ms idle timeout to deliver short commands and supplies the next DMA buffer before the current one fills. Released buffers are reused; a stopped/disabled receiver is restarted from workqueue context. Detected receive loss invalidates the RTC parser and produces `RTC ERR RX_OVERFLOW`. DMA does not prevent overflow if the peer sends faster than the command handler can consume.
+RX uses a 1 ms idle timeout to deliver short commands and supplies the next DMA buffer before the current one fills. Released buffers are reused; a stopped/disabled receiver is restarted from workqueue context. Detected receive loss invalidates the command frame and discards input through the next LF. DMA does not prevent overflow if the peer sends faster than the command handler can consume.
 
-After flashing, check `daq tc`/`daq tc_live` over USB, then send `RTC GET` and `RTC SET` over USART1 while SD logging runs. Check both streams in `daq log status`, especially measured Hz, maximum acquisition time, missed periods, and queue drops. Compare equivalent runs before and after DMA; CPU relief and achievable sampling rates still need measurement on the board. This change enables DMA for SPI2/USART1 only; ADC sampling and SDMMC configuration are unchanged.
+After flashing, monitor the USB startup log, then send `START_LOGGING` and `STOP_LOGGING` requests over USART3 and verify their replies and the recording state. CPU relief and achievable sampling rates still need measurement on the board.
 
 ## Host tests
 
@@ -317,8 +352,10 @@ Run the host checks from `firmware/`. These cover parsing, ADC scan mapping, tim
 ```bash
 c++ -std=c++17 -Wall -Wextra -Werror -Iinclude tests/log_session_test.cpp -o /tmp/log_session_test
 /tmp/log_session_test
-c++ -std=c++17 -Wall -Wextra -Werror -Iinclude tests/rtc_protocol_test.cpp -o /tmp/rtc_protocol_test
-/tmp/rtc_protocol_test
+c++ -std=c++17 -Wall -Wextra -Werror -Iinclude tests/utc_time_test.cpp -o /tmp/utc_time_test
+/tmp/utc_time_test
+c++ -std=c++17 -Wall -Wextra -Werror -Itests/fsm_uart/fakes -Iinclude -I../../shared/protocols/include tests/fsm_uart_test.cpp src/app/fsm_uart.cpp src/app/state/stopping.cpp ../../shared/protocols/src/demo_protocol.cpp -o /tmp/fsm_uart_test
+/tmp/fsm_uart_test
 c++ -std=c++17 -Wall -Wextra -Werror -Itests/pressure/fakes -Iinclude tests/pressure_test.cpp src/drivers/pressure.cpp -o /tmp/pressure_test
 /tmp/pressure_test
 c++ -std=c++17 -pthread -Wall -Wextra -Werror -Itests/thermocouples/fakes -Iinclude tests/thermocouples_test.cpp src/drivers/thermocouples.cpp src/drivers/spi_decoder.cpp -o /tmp/thermocouples_test

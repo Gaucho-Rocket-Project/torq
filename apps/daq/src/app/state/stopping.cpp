@@ -11,7 +11,7 @@ smf_state_result FSM::stopping_run(void* obj)
     auto& app = *context(obj).app;
     auto& sd = storage::SDCard::instance();
 
-    LOG_INF("Stopping DAQ recording");
+    LOG_INF("Stopping DAQ recording before SD eject");
 
     int ret = sensor_logging::stop();
 
@@ -20,14 +20,17 @@ smf_state_result FSM::stopping_run(void* obj)
         return SMF_EVENT_HANDLED;
     }
 
-    ret = sd.flush();
+    // stop() waits for acquisition workers. eject() drains queued records,
+    // syncs and closes both files, then unmounts under the storage mutex.
+    ret = sd.eject();
 
     if (ret < 0) {
         app.fail(ret);
         return SMF_EVENT_HANDLED;
     }
 
-    app.transition(State::IDLE);
+    LOG_INF("SD card ejected; safe to remove");
+    app.transition(State::EJECTED);
 
     return SMF_EVENT_HANDLED;
 }

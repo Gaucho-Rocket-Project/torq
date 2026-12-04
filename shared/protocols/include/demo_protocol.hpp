@@ -23,13 +23,19 @@ enum class Result : uint8_t {
     INTERNAL_ERROR
 };
 
-/**
- * @brief Represents a simulated operation result.
- */
+enum class Command : uint8_t {
+    NONE = 0,
+    START_LOGGING,
+    STOP_LOGGING,
+    EJECT_SD
+};
+
+// Requests may carry a fourth command field. Responses retain three fields.
 struct Message {
     uint32_t request_id;
     MessageType type;
     Result result;
+    Command command = Command::NONE;
 };
 
 /**
@@ -41,6 +47,8 @@ const char* to_string(MessageType type);
  * @brief Return the textual name of a result.
  */
 const char* to_string(Result result);
+
+const char* to_string(Command command);
 
 /**
  * @brief Serialize a message into a text buffer.

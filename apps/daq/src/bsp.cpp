@@ -22,9 +22,8 @@ const spi_config thermocouple_spi_config = [] {
     spi_config config{};
     config.frequency = 1000000;
     config.operation = SPI_OP_MODE_CONTROLLER | SPI_WORD_SET(8) |
-                    SPI_TRANSFER_MSB | SPI_MODE_CPOL |
-                    SPI_HOLD_ON_CS | SPI_LOCK_ON; // mode 1
-                    // | SPI_MODE_CPHA; 
+                       SPI_TRANSFER_MSB | SPI_MODE_CPOL | SPI_MODE_CPHA |
+                       SPI_HOLD_ON_CS | SPI_LOCK_ON; // mode 3
     config.peripheral = 0;
     return config;
 }();

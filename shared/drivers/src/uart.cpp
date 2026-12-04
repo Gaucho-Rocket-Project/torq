@@ -75,7 +75,7 @@ void UART::tx_handler(k_work* work)
                       self->tx_active_.length, 100000);
     if (ret < 0) {
         atomic_clear(&self->tx_busy_);
-        LOG_WRN("USART1 TX start failed; message dropped: %d", ret);
+        LOG_WRN("UART TX start failed; message dropped: %d", ret);
         (void)k_work_reschedule(&self->tx_work_.work, K_MSEC(1));
     }
 }
@@ -118,7 +118,7 @@ void UART::event_handler(const device* dev, uart_event* event, void* context)
     switch (event->type) {
     case UART_TX_ABORTED:
         // Do not replay a partially transmitted reply: the peer must retry it.
-        LOG_WRN("USART1 TX aborted after %u bytes", (unsigned)event->data.tx.len);
+        LOG_WRN("UART TX aborted after %u bytes", (unsigned)event->data.tx.len);
         [[fallthrough]];
     case UART_TX_DONE:
         atomic_clear(&self->tx_busy_);

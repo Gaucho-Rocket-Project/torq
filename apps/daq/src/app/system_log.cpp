@@ -88,6 +88,10 @@ void write_at(
         break;
     }
 
+    if(!sd.ready()) {
+        return;
+    }
+
     // Forward to persistent SD card logging.
     (void)sd.log(level, message);
 }

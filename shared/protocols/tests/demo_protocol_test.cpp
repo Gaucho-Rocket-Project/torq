@@ -43,6 +43,7 @@ void test_roundtrip(const Message& original)
     assert(decoded.request_id == original.request_id);
     assert(decoded.type == original.type);
     assert(decoded.result == original.result);
+    assert(decoded.command == original.command);
 
     printf("PASS roundtrip: %s", buffer);
 }
@@ -59,6 +60,9 @@ int main()
     test_valid("3,REJECTED,INVALID_STATE");
     test_valid("4294967295,REQUEST,NONE");
     test_valid("1,REQUEST,NONE\r\n");
+    test_valid("42,REQUEST,NONE,START_LOGGING\n");
+    test_valid("43,REQUEST,NONE,STOP_LOGGING\r\n");
+    test_valid("44,REQUEST,NONE,EJECT_SD\n");
 
     // Invalid request IDs.
     test_invalid("abc,REQUEST,NONE");
@@ -84,6 +88,23 @@ int main()
     test_invalid("1,REQUEST,NONE garbage");
     test_invalid("1,REQUEST,NONE\nEXTRA");
     test_invalid(" 1,REQUEST,NONE");
+    test_invalid("1,REQUEST,NONE,");
+    test_invalid("1,REQUEST,NONE,NONE");
+    test_invalid("1,REQUEST,NONE,START_LOGGING,EXTRA");
+    test_invalid("1,ACCEPTED,NONE,START_LOGGING");
+    test_invalid("1,COMPLETED,SUCCESS,EJECT_SD");
+    test_invalid("1,REQUEST,,START_LOGGING");
+    test_invalid("1,REQUEST,NONE,START_LOGGING garbage");
+
+    // A failed decode must not partially overwrite the caller's message.
+    Message unchanged{99, MessageType::REQUEST, Result::NONE, Command::STOP_LOGGING};
+    const char malformed[] = "42,REQUEST,NONE,BAD_COMMAND";
+    assert(!decode(malformed, sizeof(malformed) - 1, unchanged));
+    assert(unchanged.request_id == 99 && unchanged.command == Command::STOP_LOGGING);
+
+    test_roundtrip({42, MessageType::REQUEST, Result::NONE, Command::START_LOGGING});
+    test_roundtrip({43, MessageType::REQUEST, Result::NONE, Command::STOP_LOGGING});
+    test_roundtrip({44, MessageType::REQUEST, Result::NONE, Command::EJECT_SD});
 
     // Roundtrip validation.
     test_roundtrip({
@@ -108,6 +129,11 @@ int main()
 
     // Invalid encoder input.
     char buffer[128]{};
+
+    assert(encode({1, MessageType::ACCEPTED, Result::NONE, Command::START_LOGGING},
+                  buffer, sizeof(buffer)) < 0);
+    assert(encode({1, MessageType::REQUEST, Result::NONE, static_cast<Command>(255)},
+                  buffer, sizeof(buffer)) < 0);
 
     assert(encode(
         {1, MessageType::REQUEST, Result::SUCCESS},

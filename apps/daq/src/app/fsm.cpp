@@ -129,6 +129,7 @@ void FSM::transition(State state)
     switch (state) {
     case State::IDLE:
     case State::STOPPING:
+    case State::EJECTED:
         set_pattern(Pattern::RAPID);
         break;
 
@@ -174,5 +175,7 @@ const struct smf_state FSM::states_[STATE_COUNT] = {
     SMF_CREATE_STATE(idle_entry, idle_run, nullptr, nullptr, nullptr), // IDLE
     SMF_CREATE_STATE(logging_entry, logging_run, nullptr, nullptr, nullptr), // LOGGING
     SMF_CREATE_STATE(nullptr, stopping_run, nullptr, nullptr, nullptr), // STOPPING
-    SMF_CREATE_STATE(error_entry, error_run, nullptr, nullptr, nullptr) // ERROR
+    SMF_CREATE_STATE(error_entry, error_run, nullptr, nullptr, nullptr), // ERROR
+    // Remain unmounted until a new START_LOGGING event explicitly mounts a card.
+    SMF_CREATE_STATE(nullptr, idle_run, nullptr, nullptr, nullptr) // EJECTED
 };

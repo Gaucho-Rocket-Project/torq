@@ -94,6 +94,11 @@
     cdc_acm_uart0: cdc_acm_uart0 {
         compatible = "zephyr,cdc-acm-uart";
         label = "DAQ USB";
+        /* Let the deferred console logger wait for USB TX space instead of
+         * dropping the rest of a burst when the current packet fills.
+         * This is virtual USB flow control, not USART RTS/CTS wiring.
+         */
+        hw-flow-control;
     };
 };
 

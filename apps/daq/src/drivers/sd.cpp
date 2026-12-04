@@ -7,10 +7,14 @@
 #include <zephyr/device.h>
 #include <zephyr/drivers/entropy.h>
 #include <zephyr/drivers/gpio.h>
+#include <zephyr/logging/log.h>
 
 #include <errno.h>
 #include <stdio.h>
 #include <string.h>
+
+// Storage diagnostics must reach the console even when SD logging is unavailable.
+LOG_MODULE_REGISTER(sd_storage, LOG_LEVEL_INF);
 
 namespace storage {
 namespace {
@@ -76,9 +80,13 @@ int SDCard::random_bytes(uint8_t* out, size_t size)
 {
     const device* rng = bsp::entropy;
     if (!device_is_ready(rng)) {
+        LOG_ERR("Session RNG device is not ready");
         return -ENODEV;
     }
-    return entropy_get_entropy(rng, out, static_cast<uint16_t>(size));
+    LOG_INF("Session ID: requesting random bytes");
+    const int ret = entropy_get_entropy(rng, out, static_cast<uint16_t>(size));
+    LOG_INF("Session ID: random bytes returned %d", ret);
+    return ret;
 }
 
 void SDCard::record_error_locked(int code)
@@ -99,10 +107,13 @@ int SDCard::open_session_locked()
         return (sensor_open_ && system_open_) ? 0 : -EIO;
     }
 
+    LOG_INF("Creating SD log directory");
     int ret = session_.create(random_bytes, fs_mkdir);
     if (ret < 0) {
+        LOG_ERR("SD log directory creation failed: %d", ret);
         return ret;
     }
+    LOG_INF("SD log directory ready: %s", session_.directory);
 
     // A fresh session is reserved before either file is initialized.
     // Until logs_ready_, no sensor records have been written to this file,
@@ -111,6 +122,7 @@ int SDCard::open_session_locked()
     ret = fs_open(&sensor_file_, session_.sensor_path,
                   FS_O_CREATE | FS_O_WRITE | FS_O_TRUNC);
     if (ret < 0) {
+        LOG_ERR("Opening sensor.csv failed: %d", ret);
         return ret;
     }
     sensor_open_ = true;
@@ -120,6 +132,7 @@ int SDCard::open_session_locked()
     ret = written < 0 ? static_cast<int>(written) :
           static_cast<size_t>(written) != header_length ? -EIO : fs_sync(&sensor_file_);
     if (ret < 0) {
+        LOG_ERR("Writing/syncing sensor.csv header failed: %d", ret);
         (void)fs_close(&sensor_file_);
         sensor_open_ = false;
         return ret;
@@ -129,6 +142,7 @@ int SDCard::open_session_locked()
     ret = fs_open(&system_file_, session_.system_path,
                   FS_O_CREATE | FS_O_WRITE | FS_O_APPEND);
     if (ret < 0) {
+        LOG_ERR("Opening system.log failed: %d", ret);
         (void)fs_close(&sensor_file_);
         sensor_open_ = false;
         return ret;
@@ -136,6 +150,7 @@ int SDCard::open_session_locked()
     system_open_ = true;
     ret = fs_seek(&system_file_, 0, FS_SEEK_END);
     if (ret < 0) {
+        LOG_ERR("Seeking system.log failed: %d", ret);
         (void)fs_close(&system_file_);
         (void)fs_close(&sensor_file_);
         system_open_ = false;
@@ -153,15 +168,20 @@ int SDCard::mount()
     if (!initialized_) {
         return -EAGAIN;
     }
+    LOG_INF("SD mount: waiting for storage lock");
     k_mutex_lock(&mutex_, K_FOREVER);
+    LOG_INF("SD mount: storage lock acquired");
 
     int ret = 0;
     if (!mounted_) {
         const int present = card_present();
+        LOG_INF("SD mount: card detect returned %d", present);
         if (present <= 0) {
             ret = present == 0 ? -ENODEV : present;
         } else {
+            LOG_INF("Mounting FAT filesystem at %s", kMountPoint);
             ret = fs_mount(&mount_desc_);
+            LOG_INF("FAT mount returned %d", ret);
             if (ret == 0) {
                 mounted_ = true;
                 logs_ready_ = false;
@@ -188,10 +208,12 @@ int SDCard::mount()
         ret = sync_locked(true);
     }
     if (ret < 0) {
+        LOG_ERR("SD mount/session setup failed: %d", ret);
         record_error_locked(ret);
     }
     k_mutex_unlock(&mutex_);
     k_sem_give(&wake_);
+    LOG_INF("SD mount/session setup returned %d", ret);
     return ret;
 }
 

@@ -67,21 +67,16 @@ void FSM::idle_entry(void* obj)
     auto& pressure = app.pressure_;
     auto& accelerometer = app.accelerometer_;
 
-    SYS_LOG_INF("DAQ entered IDLE state <DEBUG MODE 3>");
+    SYS_LOG_INF("DAQ entered IDLE state <DEBUG MODE 4>");
 
     if (app.idle_initialized_) {
-        return;
-    }
-
-    const int pressure_ret = initialize_pressure(pressure);
-    if (pressure_ret < 0) {
-        app.last_error_ = pressure_ret;
         return;
     }
 
     ThermocoupleConfig tc_config{};
     int config_ret = 0;
     const int present = sd.card_present();
+    SYS_LOG_INF("SD card detect: %d (1=present, 0=absent)", present);
 
     if (present == 1) {
         config_ret = sd.mount();
@@ -164,6 +159,12 @@ void FSM::idle_entry(void* obj)
     } else {
         SYS_LOG_WRN("Thermocouple initialization skipped: %d", config_ret);
     }
+
+    const int pressure_ret = initialize_pressure(pressure);
+    if (pressure_ret < 0) {
+        app.last_error_ = pressure_ret;
+        return;
+    }
     
     
     const int accel_ret = initialize_axl(accelerometer, false);
@@ -199,6 +200,8 @@ smf_state_result FSM::idle_run(void* obj)
 
     if(event == Event::START_LOGGING) {
         app.transition(State::LOGGING);
+    } else if (event == Event::EJECT_SD) {
+        app.transition(State::STOPPING);
     }
 
     return SMF_EVENT_HANDLED;
