@@ -11,6 +11,15 @@ add_subdirectory(
     "${CMAKE_CURRENT_BINARY_DIR}/shared/drivers"
 )
 
+add_subdirectory(
+    "${TORQ_ROOT}/shared/protocols"
+    "${CMAKE_CURRENT_BINARY_DIR}/shared/protocols"
+)
+
+target_link_libraries(app PRIVATE
+    torq_protocols
+)
+
 target_link_libraries(app PRIVATE
     torq_drivers
 )
