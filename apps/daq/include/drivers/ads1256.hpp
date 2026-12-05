@@ -39,18 +39,18 @@ public:
         bool saturated = false;
     };
     int init(const LoadCellConfig& config, const gpio_dt_spec& cs,
-             const gpio_dt_spec& drdy, const spi_config& spi);
-    int read(Reading& output); // -EAGAIN if no fresh conversion; never waits for DRDY
+             const spi_config& spi);
+    int read(Reading& output); // -EAGAIN if no fresh conversion; polls STATUS over SPI without waiting
     bool ready() const { return ready_; }
     const char* failure_stage() const { return failure_stage_; }
 
 private:
     int transfer(uint8_t* tx, uint8_t* rx, size_t size, size_t command_bytes = 0);
     int command(uint8_t byte);
+    int conversion_ready(); // 1 ready, 0 busy, negative errno
     int wait_ready();
     LoadCellConfig config_{};
     const gpio_dt_spec* cs_ = nullptr;
-    const gpio_dt_spec* drdy_ = nullptr;
     const spi_config* spi_ = nullptr;
     bool ready_ = false;
     const char* failure_stage_ = "not initialized";

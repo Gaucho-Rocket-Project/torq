@@ -180,7 +180,7 @@ void load_cell_sampling_thread(void*, void*, void*) {
                 if (ret == 0) { last_data_ms = now; }
                 else { last_error_ms = now; }
             }
-            // Poll DRDY at 1 kHz for the 100 SPS converter; no repeated stale rows.
+            // Poll SPI STATUS at 1 kHz for the 100 SPS converter; no repeated stale rows.
             k_sleep(K_MSEC(1));
         }
         k_sem_give(&workers_stopped);

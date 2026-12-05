@@ -22,7 +22,6 @@ extern const spi_config thermocouple_spi_config;
 extern const spi_config accelerometer_spi_config;
 extern const spi_config load_cell_spi_config;
 extern const gpio_dt_spec load_cell_cs;
-extern const gpio_dt_spec load_cell_drdy;
 extern const uint8_t thermocouple_decoder_addresses[4];
 extern const uint8_t accelerometer_decoder_address;
 

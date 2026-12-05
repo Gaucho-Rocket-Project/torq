@@ -27,7 +27,6 @@ inline int gpio_pin_configure(const device* d, uint8_t pin, int flags) { return 
 inline int gpio_pin_configure_dt(const gpio_dt_spec* s, int flags) {
     return flags & GPIO_INPUT ? 0 : gpio_pin_set_dt(s, flags == GPIO_OUTPUT_ACTIVE);
 }
-int gpio_pin_get_dt(const gpio_dt_spec*);
 constexpr uint32_t SPI_MODE_CPHA=1, SPI_MODE_CPOL=2, SPI_HOLD_ON_CS=4, SPI_LOCK_ON=8;
 struct spi_config { uint32_t frequency, operation; uint16_t peripheral; };
 struct spi_buf { void* buf; size_t len; };

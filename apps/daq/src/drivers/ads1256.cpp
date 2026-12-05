@@ -13,10 +13,19 @@ int ADS1256::command(uint8_t byte) {
     uint8_t tx[] = {byte}, rx[1]{};
     return transfer(tx, rx, sizeof(tx));
 }
+int ADS1256::conversion_ready() {
+    // STATUS bit 0 mirrors DRDY: no separate GPIO connection is needed.
+    uint8_t tx[] = {0x10, 0x00, 0xff}, rx[sizeof(tx)]{};
+    const int ret = transfer(tx, rx, sizeof(tx), 2);
+    if (ret < 0) { return ret; }
+    // Reject a disconnected/floating bus rather than accepting zero as ready.
+    if ((rx[2] >> 4) != 3) { return -EIO; }
+    return (rx[2] & 1) ? 0 : 1;
+}
 int ADS1256::wait_ready() {
     const int64_t deadline = k_uptime_get() + 1000;
     do {
-        const int value = gpio_pin_get_dt(drdy_); // active-low DT spec: 1 means ready
+        const int value = conversion_ready();
         if (value < 0) { return value; }
         if (value) { return 0; }
         k_sleep(K_MSEC(1));
@@ -25,25 +34,25 @@ int ADS1256::wait_ready() {
 }
 
 int ADS1256::init(const LoadCellConfig& config, const gpio_dt_spec& cs,
-                  const gpio_dt_spec& drdy, const spi_config& spi) {
+                  const spi_config& spi) {
     ready_ = false;
     failure_stage_ = "configuration";
     if (!load_cell::valid_config(config)) { return -EINVAL; }
     if (!config.enabled) { failure_stage_ = "disabled"; return 0; }
-    config_ = config; cs_ = &cs; drdy_ = &drdy; spi_ = &spi;
+    config_ = config; cs_ = &cs; spi_ = &spi;
     failure_stage_ = "SPI/GPIO readiness";
-    if (!gpio_is_ready_dt(cs_) || !gpio_is_ready_dt(drdy_)) { return -ENODEV; }
-    // CS and DRDY must both have active-low specs; no automatic SPI CS.
-    if (!(cs.dt_flags & GPIO_ACTIVE_LOW) || !(drdy.dt_flags & GPIO_ACTIVE_LOW) ||
+    if (!gpio_is_ready_dt(cs_)) { return -ENODEV; }
+    // Active-low external CS; no automatic SPI CS.
+    if (!(cs.dt_flags & GPIO_ACTIVE_LOW) ||
         (spi.operation & (SPI_MODE_CPOL | SPI_MODE_CPHA)) != SPI_MODE_CPHA ||
         spi.frequency > 1000000) { return -EINVAL; }
     int ret = gpio_pin_configure_dt(cs_, GPIO_OUTPUT_INACTIVE);
     if (ret < 0) { return ret; }
-    ret = gpio_pin_configure_dt(drdy_, GPIO_INPUT | GPIO_PULL_UP);
-    if (ret < 0) { return ret; }
     ret = spi_decoder::initialize();
     if (ret < 0) { return ret; }
-    failure_stage_ = "power-up DRDY (check supply, PDWN and DRDY wiring)";
+    failure_stage_ = "power-up STATUS (check supply, PDWN and SPI wiring)";
+    // Let power-on self-calibration finish before issuing SPI commands.
+    k_sleep(K_MSEC(100));
     if ((ret = wait_ready()) < 0) { return ret; }
     failure_stage_ = "RESET";
     if ((ret = command(0xfe)) < 0) { return ret; }
@@ -66,7 +75,9 @@ int ADS1256::init(const LoadCellConfig& config, const gpio_dt_spec& cs,
         check_rx[3] != tx[3] || check_rx[4] != tx[4] || check_rx[5] != tx[5]) { return -EIO; }
     failure_stage_ = "self-calibration";
     if ((ret = command(0xf0)) < 0) { return ret; }
-    k_sleep(K_MSEC(1)); // allow DRDY to assert busy before waiting for completion
+    // No SPI commands are permitted during SELFCAL. At our fixed 100 SPS /
+    // 7.68 MHz clock, Table 21 gives 31.2 ms; allow 100 ms before STATUS reads.
+    k_sleep(K_MSEC(100));
     if ((ret = wait_ready()) < 0) { return ret; }
     ready_ = true;
     failure_stage_ = nullptr;
@@ -76,7 +87,7 @@ int ADS1256::init(const LoadCellConfig& config, const gpio_dt_spec& cs,
 int ADS1256::read(Reading& output) {
     output = {};
     if (!ready_) { return -ENODEV; }
-    const int ready = gpio_pin_get_dt(drdy_);
+    const int ready = conversion_ready();
     if (ready < 0) { return ready; }
     if (!ready) { return -EAGAIN; }
     uint8_t tx[] = {0x01, 0xff, 0xff, 0xff};

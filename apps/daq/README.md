@@ -391,7 +391,8 @@ to `system.log`. Deferred core and USB-shell log buffers are 4096 bytes each.
 ## ADS1256 load cell
 
 The LC103B load-cell input is implemented on ADS1256 differential AIN2/AIN3.
-SPI2 uses PB13 SCK, PB14 MISO and PB15 MOSI, with PB0 CS and PC5 DRDY.
+SPI2 uses PB13 SCK, PB14 MISO and PB15 MOSI, with PC5 CS.
+DRDY is left disconnected; the driver polls the ready bit in SPI STATUS.
 Copy [loadcell.ini](loadcell.ini) to the SD root to enable it; missing configuration
 leaves it disabled. Raw counts and input voltage appear on USB at 1 Hz, and
 100 SPS converter samples are recorded as `load_cell` CSV rows while logging.

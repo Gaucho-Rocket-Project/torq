@@ -49,8 +49,7 @@ const spi_config load_cell_spi_config = [] {
     config.peripheral = 0;
     return config;
 }();
-const gpio_dt_spec load_cell_cs = {DEVICE_DT_GET(DT_NODELABEL(gpiob)), 0, GPIO_ACTIVE_LOW};
-const gpio_dt_spec load_cell_drdy = {DEVICE_DT_GET(DT_NODELABEL(gpioc)), 5, GPIO_ACTIVE_LOW};
+const gpio_dt_spec load_cell_cs = {DEVICE_DT_GET(DT_NODELABEL(gpioc)), 5, GPIO_ACTIVE_LOW};
 const uint8_t thermocouple_decoder_addresses[4] = {0, 1, 2, 3};
 const uint8_t accelerometer_decoder_address = 13;
 
