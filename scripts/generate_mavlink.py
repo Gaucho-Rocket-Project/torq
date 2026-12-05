@@ -58,6 +58,9 @@ def main():
         print("Generating MAVLink 2 C headers...")
         subprocess.run(command, check=True)
 
+    # Upstream test generation leaves whitespace-only lines in custom tests.
+    testsuite = OUTPUT / "gse" / "testsuite.h"
+    testsuite.write_text("\n".join(line.rstrip() for line in testsuite.read_text().splitlines()) + "\n")
     print(f"MAVLink generated successfully: {OUTPUT}")
 
 

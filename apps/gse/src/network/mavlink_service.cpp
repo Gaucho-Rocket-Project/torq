@@ -1,6 +1,8 @@
 #include "network/mavlink_service.hpp"
 
 #include "bsp.hpp"
+#include "daq/link.hpp"
+#include "daq/mavlink.hpp"
 #include "control/servo.hpp"
 
 #include <zephyr/kernel.h>
@@ -33,6 +35,28 @@ bool MavlinkService::sendMessage(const mavlink_message_t& message) {
     return transport->send(buffer, length) == 0;
 }
 
+
+void MavlinkService::sendDaqReply(const gse::daq::ControlReply& reply) {
+    static_assert(static_cast<uint8_t>(gse::daq::ControlStage::Completed) == DAQ_CONTROL_STAGE_COMPLETED);
+    static_assert(static_cast<uint8_t>(protocol::Command::EJECT_SD) == DAQ_CONTROL_ACTION_EJECT);
+    static_assert(static_cast<uint8_t>(protocol::Result::INTERNAL_ERROR) == DAQ_CONTROL_RESULT_INTERNAL_ERROR);
+    mavlink_message_t message{};
+    mavlink_msg_daq_control_ack_pack(SYSTEM_ID, COMPONENT_ID, &message,
+        reply.request_id, GROUND_SYSTEM_ID, GROUND_COMPONENT_ID,
+        static_cast<uint8_t>(reply.command), static_cast<uint8_t>(reply.stage),
+        static_cast<uint8_t>(reply.result));
+    if (!sendMessage(message)) { LOG_WRN("DAQ control reply send failed; retry will replay status"); }
+}
+
+void MavlinkService::sendRelayStatus(const gse::relay::Status& status) {
+    static_assert(static_cast<unsigned>(gse::control::RelayResult::Failed) == MAV_RESULT_FAILED);
+    mavlink_message_t message{};
+    mavlink_msg_gse_relay_status_pack(SYSTEM_ID, COMPONENT_ID, &message,
+        status.next_token, status.request_token, status.remaining_ms,
+        GROUND_SYSTEM_ID, GROUND_COMPONENT_ID,
+        static_cast<uint8_t>(status.output), static_cast<uint8_t>(status.result));
+    sendMessage(message);
+}
 
 void MavlinkService::sendHeartbeat() {
     mavlink_message_t message{};
@@ -99,31 +123,19 @@ void MavlinkService::handleCommand(const mavlink_message_t& message) {
     MAV_RESULT result = MAV_RESULT_UNSUPPORTED;
 
     if (cmd.command == MAV_CMD_DO_SET_SERVO) {
-        if (cmd.param1 >= 1.0f && cmd.param1 <= static_cast<float>(MAX_SERVOS)) {
-
-            const uint32_t servo_num = static_cast<uint32_t>(cmd.param1);
-            const uint32_t pulse = static_cast<uint32_t>(cmd.param2);
-
-            if (static_cast<float>(pulse) != cmd.param2) {
-                result = MAV_RESULT_DENIED;
-            } else {
-                const int ret = gse::bsp::servos[servo_num - 1]->setPulseWidth(pulse);
-                if (ret == 0) {
-                    LOG_INF(
-                        "Servo %u commanded: %u us",
-                        static_cast<unsigned int>(servo_num),
-                        static_cast<unsigned int>(pulse)
-                    );
-
-                    result = MAV_RESULT_ACCEPTED;
-                } else {
-                    LOG_ERR("Servo PWM failed: %d", ret);
-                    result = MAV_RESULT_FAILED;
-                }
-            }
-        } else {
-            LOG_WRN("Invalid servo command");
+        uint32_t servo_num, pulse;
+        if (!gse::control::decode_servo_request(cmd.param1, cmd.param2, servo_num, pulse)) {
+            LOG_WRN("Invalid servo command: require channel 1-%u and integer pulse 500-2500 us", MAX_SERVOS);
             result = MAV_RESULT_DENIED;
+        } else {
+            const int ret = gse::bsp::servos[servo_num - 1]->setPulseWidth(pulse);
+            if (ret == 0) {
+                LOG_INF("Servo %u commanded: %u us", static_cast<unsigned>(servo_num), static_cast<unsigned>(pulse));
+                result = MAV_RESULT_ACCEPTED;
+            } else {
+                LOG_ERR("Servo PWM failed: %d", ret);
+                result = MAV_RESULT_FAILED;
+            }
         }
     }
 
@@ -144,6 +156,25 @@ void MavlinkService::handleMessage(const mavlink_message_t& message) {
             transport_failure_reported_ = false;
         }
         break;
+
+    case MAVLINK_MSG_ID_GSE_RELAY_CONTROL: {
+        if (message.sysid != GROUND_SYSTEM_ID || message.compid != GROUND_COMPONENT_ID) { break; }
+        mavlink_gse_relay_control_t command{};
+        mavlink_msg_gse_relay_control_decode(&message, &command);
+        if (command.target_system != SYSTEM_ID || command.target_component != COMPONENT_ID) { break; }
+        sendRelayStatus(gse::relay::request(command.token, command.duration_ms));
+        break;
+    }
+
+    case MAVLINK_MSG_ID_DAQ_CONTROL: {
+        if (message.sysid != GROUND_SYSTEM_ID || message.compid != GROUND_COMPONENT_ID) { break; }
+        mavlink_daq_control_t command{};
+        mavlink_msg_daq_control_decode(&message, &command);
+        if (command.target_system != SYSTEM_ID || command.target_component != COMPONENT_ID) { break; }
+        sendDaqReply(gse::daq::request_remote(command.request_id,
+            static_cast<protocol::Command>(command.action)));
+        break;
+    }
 
     case MAVLINK_MSG_ID_COMMAND_LONG:
         handleCommand(message);
@@ -247,7 +278,21 @@ void MavlinkService::run() {
 
         if (now - last_tx_ms >= 1000) {
             sendHeartbeat();
+            sendRelayStatus(gse::relay::status());
             last_tx_ms = now;
+        }
+
+        gse::daq::ControlReply reply;
+        if (gse::daq::take_control_reply(reply)) { sendDaqReply(reply); }
+
+        protocol::Sensors sensors;
+        if (gse::daq::take_sensors(sensors)) {
+            mavlink_message_t message{};
+            gse::daq::pack_sensors(sensors, message);
+            const bool sent = sendMessage(message);
+            static bool sensor_send_failed = false;
+            if (!sent && !sensor_send_failed) { LOG_WRN("DAQ sensor forwarding failed"); }
+            sensor_send_failed = !sent;
         }
 
         const int count = transport->receive(

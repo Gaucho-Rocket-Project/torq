@@ -70,7 +70,7 @@ void UART::tx_handler(k_work* work)
     }
     atomic_set(&self->tx_busy_, 1);
     // Persistent storage is released only by TX_DONE/TX_ABORTED. The 100 ms
-    // timeout exceeds a 128-byte message's ~11 ms wire time at 115200 baud.
+    // timeout exceeds a 256-byte message's ~23 ms wire time at 115200 baud.
     int ret = uart_tx(self->uart_, self->tx_active_.bytes,
                       self->tx_active_.length, 100000);
     if (ret < 0) {

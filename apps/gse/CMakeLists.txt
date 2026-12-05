@@ -33,8 +33,13 @@ target_sources(app PRIVATE
     src/main.cpp
     src/bsp.cpp
     src/control/servo.cpp
+    src/control/relay.cpp
+    src/daq/client.cpp
+    src/daq/control.cpp
+    src/daq/link.cpp
     # Shell
     src/shell/servo_shell.cpp
+    src/shell/daq_shell.cpp
     # Network
     src/network/ethernet_transport.cpp
     src/network/lora_transport.cpp

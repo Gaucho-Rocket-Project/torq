@@ -59,6 +59,7 @@ const char* to_string(Command command)
     case Command::START_LOGGING: return "START_LOGGING";
     case Command::STOP_LOGGING: return "STOP_LOGGING";
     case Command::EJECT_SD: return "EJECT_SD";
+    case Command::STATUS: return "STATUS";
     default: return "UNKNOWN";
     }
 }
@@ -111,7 +112,8 @@ int encode(const Message& message,
         (message.type != MessageType::REQUEST ||
          (message.command != Command::START_LOGGING &&
           message.command != Command::STOP_LOGGING &&
-          message.command != Command::EJECT_SD))) {
+          message.command != Command::EJECT_SD &&
+          message.command != Command::STATUS))) {
         return -EINVAL;
     }
 
@@ -261,7 +263,7 @@ bool decode(const char* buffer,
             return false;
         }
         constexpr Command commands[] = {
-            Command::START_LOGGING, Command::STOP_LOGGING, Command::EJECT_SD
+            Command::START_LOGGING, Command::STOP_LOGGING, Command::EJECT_SD, Command::STATUS
         };
         for (const auto candidate : commands) {
             if (matches(buffer + third + 1, length - third - 1,
@@ -278,6 +280,118 @@ bool decode(const char* buffer,
     // Only modify the output after validation succeeds.
     message = Message{id, type, result, command};
 
+    return true;
+}
+
+const char* to_string(DaqState state)
+{
+    switch (state) {
+    case DaqState::IDLE: return "IDLE";
+    case DaqState::LOGGING: return "LOGGING";
+    case DaqState::STOPPING: return "STOPPING";
+    case DaqState::ERROR: return "ERROR";
+    case DaqState::EJECTED: return "EJECTED";
+    default: return "UNKNOWN";
+    }
+}
+
+namespace {
+bool decimal(const char* text, uint32_t limit, uint32_t& value)
+{
+    value = 0;
+    if (!*text) { return false; }
+    for (; *text; ++text) {
+        if (*text < '0' || *text > '9') { return false; }
+        const uint32_t digit = *text - '0';
+        if (value > (limit - digit) / 10) { return false; }
+        value = value * 10 + digit;
+    }
+    return true;
+}
+
+bool signed_decimal(const char* text, int32_t& value)
+{
+    const bool negative = *text == '-';
+    uint32_t magnitude;
+    if (!decimal(text + (negative ? 1 : 0), negative ? 2147483648U : INT32_MAX,
+                 magnitude)) { return false; }
+    value = negative ? static_cast<int32_t>(-static_cast<int64_t>(magnitude))
+                     : static_cast<int32_t>(magnitude);
+    return true;
+}
+
+bool valid_folder(const char* folder, size_t length)
+{
+    if (length == 0) { return true; }
+    // Session folders are /SD:/ followed by a 32-character hex session ID.
+    if (length != 37 || memcmp(folder, "/SD:/", 5) != 0) { return false; }
+    for (size_t i = 5; i < length; ++i) {
+        if (!((folder[i] >= '0' && folder[i] <= '9') ||
+              (folder[i] >= 'a' && folder[i] <= 'f'))) { return false; }
+    }
+    return true;
+}
+}
+
+int encode(const Status& status, char* buffer, size_t capacity)
+{
+    const size_t folder_length = strnlen(status.folder, sizeof(status.folder));
+    if (!buffer || !capacity || strcmp(to_string(status.state), "UNKNOWN") == 0 ||
+        !valid_folder(status.folder, folder_length)) { return -EINVAL; }
+    const int length = snprintf(buffer, capacity, "%lu,STATUS,%s,%s,%s,%ld,%ld\n",
+        static_cast<unsigned long>(status.request_id), to_string(status.state),
+        status.sd_mounted ? "MOUNTED" : "UNMOUNTED",
+        folder_length ? status.folder : "NONE",
+        static_cast<long>(status.error), static_cast<long>(status.sd_error));
+    if (length < 0) { return -EINVAL; }
+    return static_cast<size_t>(length) >= capacity ? -ENOSPC : length;
+}
+
+bool decode(const char* buffer, size_t length, Status& status)
+{
+    if (!buffer || length == 0 || length >= 128) { return false; }
+    if (buffer[length - 1] == '\n') {
+        --length;
+        if (length && buffer[length - 1] == '\r') { --length; }
+    }
+    char frame[128];
+    memcpy(frame, buffer, length);
+    frame[length] = 0;
+    char* fields[7] = {frame};
+    size_t count = 1;
+    for (size_t i = 0; i < length; ++i) {
+        if (frame[i] < ' ' || frame[i] > '~') { return false; }
+        if (frame[i] == ',') {
+            if (count == 7) { return false; }
+            frame[i] = 0;
+            fields[count++] = frame + i + 1;
+        }
+    }
+    if (count != 7) { return false; }
+    Status parsed;
+    if (!decimal(fields[0], UINT32_MAX, parsed.request_id) ||
+        strcmp(fields[1], "STATUS") != 0) { return false; }
+    bool found = false;
+    constexpr DaqState states[] = {DaqState::IDLE, DaqState::LOGGING, DaqState::STOPPING,
+                                   DaqState::ERROR, DaqState::EJECTED};
+    for (auto state : states) {
+        if (strcmp(fields[2], to_string(state)) == 0) {
+            parsed.state = state;
+            found = true;
+            break;
+        }
+    }
+    if (!found) { return false; }
+    if (strcmp(fields[3], "MOUNTED") == 0) { parsed.sd_mounted = true; }
+    else if (strcmp(fields[3], "UNMOUNTED") != 0) { return false; }
+    if (strcmp(fields[4], "NONE") != 0) {
+        const size_t size = strlen(fields[4]);
+        if (size == 0 || !valid_folder(fields[4], size)) { return false; }
+        memcpy(parsed.folder, fields[4], size + 1);
+    }
+    if (!signed_decimal(fields[5], parsed.error) ||
+        !signed_decimal(fields[6], parsed.sd_error)) { return false; }
+    status = parsed;
     return true;
 }
 

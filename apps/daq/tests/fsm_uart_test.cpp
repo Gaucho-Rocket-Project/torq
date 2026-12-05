@@ -2,6 +2,8 @@
 #include "app/fsm.hpp"
 #include "uart.hpp"
 #include "fake_eject.hpp"
+#include "drivers/sd.hpp"
+#include <cstring>
 
 #include <cassert>
 #include <cstdio>
@@ -21,6 +23,34 @@ struct Fixture {
 
 int main()
 {
+    {
+        Fixture f;
+        auto& sd = storage::SDCard::instance();
+        sd.snapshot.mounted = true;
+        std::strcpy(sd.snapshot.session_directory, "/SD:/0123456789abcdef0123456789abcdef");
+        f.send("10,REQUEST,NONE,START_LOGGING\n");
+        f.send("11,REQUEST,NONE,STATUS\n");
+        protocol::Status status;
+        auto response = f.uart.output.back();
+        assert(protocol::decode(response.data(), response.size(), status));
+        assert(status.request_id == 11 && status.state == protocol::DaqState::IDLE);
+        assert(status.sd_mounted && std::strcmp(status.folder, sd.snapshot.session_directory) == 0);
+        assert(f.fsm.posted == 1);
+        f.send("10,REQUEST,NONE,START_LOGGING\n");
+        assert(f.uart.output.back() == "10,ACCEPTED,NONE\n");
+        f.fsm.error = -5;
+        f.fsm.current = FSM::State::ERROR;
+        sd.snapshot = {};
+        sd.snapshot.last_write_error = -19;
+        f.send("11,REQUEST,NONE,STATUS\n"); // Same query ID returns fresh state.
+        assert(f.uart.output.back() == "11,STATUS,ERROR,UNMOUNTED,NONE,-5,-19\n");
+        f.service.update();
+        assert(f.uart.output.back() == "10,FAILED,INTERNAL_ERROR\n");
+        f.send("10,REQUEST,NONE,STATUS\n"); // ID collision cannot change replay cache.
+        assert(f.uart.output.back() == "10,REJECTED,INVALID_REQUEST\n");
+        sd.snapshot = {};
+    }
+
     {
         Fixture f;
         f.send("42,REQUEST,NONE,START_");

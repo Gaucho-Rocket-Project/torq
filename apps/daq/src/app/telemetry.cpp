@@ -1,65 +1,50 @@
-
 #include "app/telemetry.hpp"
+#include "app/sensor_logging.hpp"
 #include "uart.hpp"
-
-#include <zephyr/sys/util.h>
 #include <zephyr/logging/log.h>
-#include <stdint.h>
+#include <errno.h>
+#include <string.h>
 
 LOG_MODULE_REGISTER(telemetry, LOG_LEVEL_INF);
-
-TelemetryTask::TelemetryTask(
-    UART& uart,
-    k_mutex& tx_mutex)
-    : uart_(uart),
-      tx_mutex_(tx_mutex)
-{
-    work_.owner = this;
-
-    k_work_init_delayable(
-        &work_.delayed,
-        work_handler
-    );
-}
+K_THREAD_STACK_DEFINE(telemetry_stack, 4096);
 
 int TelemetryTask::start()
 {
-    return k_work_schedule(
-        &work_.delayed,
-        K_SECONDS(1)
-    );
+    if (started_) { return -EALREADY; }
+    started_ = true;
+    k_thread_create(&thread_, telemetry_stack, K_THREAD_STACK_SIZEOF(telemetry_stack),
+                    run, this, nullptr, nullptr, 6, 0, K_NO_WAIT);
+    k_thread_name_set(&thread_, "live_telemetry");
+    return 0;
 }
 
-void TelemetryTask::work_handler(
-    struct k_work* work)
+void TelemetryTask::run(void* owner, void*, void*)
 {
-    auto* delayed =
-        k_work_delayable_from_work(work);
-
-    auto* context =
-        CONTAINER_OF(delayed, WorkContext, delayed);
-
-    auto* self = context->owner;
-
-    static constexpr char message[] =
-        "heartbeat\r\n";
-
-    // Synchronize with any other UART transmitters.
-    k_mutex_lock(&self->tx_mutex_, K_FOREVER);
-
-    int ret = self->uart_.write(
-        reinterpret_cast<const uint8_t*>(message),
-        sizeof(message) - 1
-    );
-
-    k_mutex_unlock(&self->tx_mutex_);
-    if (ret < 0) {
-        LOG_WRN("Heartbeat could not be queued: %d", ret);
+    auto& self = *static_cast<TelemetryTask*>(owner);
+    uint32_t sequence = 0;
+    int64_t next_ms = k_uptime_get() + 1000;
+    for (;;) {
+        const int64_t wait_ms = next_ms - k_uptime_get();
+        if (wait_ms > 0) { k_msleep(wait_ms); }
+        char frame[256];
+        constexpr char heartbeat[] = "heartbeat\r\n";
+        memcpy(frame, heartbeat, sizeof(heartbeat) - 1);
+        size_t length = sizeof(heartbeat) - 1;
+        protocol::Sensors sensors;
+        int ret = sensor_logging::snapshot(sensors);
+        if (ret == 0) {
+            sensors.sequence = sequence++;
+            ret = protocol::encode(sensors, frame + length, sizeof(frame) - length);
+            if (ret > 0) { length += ret; }
+        }
+        if (ret < 0) { LOG_WRN("Sensor snapshot failed: %d", ret); }
+        // One queue entry contains both complete lines, copied before DMA starts.
+        k_mutex_lock(&self.tx_mutex_, K_FOREVER);
+        ret = self.uart_.write(reinterpret_cast<const uint8_t*>(frame), length);
+        k_mutex_unlock(&self.tx_mutex_);
+        if (ret < 0) { LOG_WRN("Live telemetry could not be queued: %d", ret); }
+        next_ms += 1000;
+        // Skip missed periods after slow IO; never burst old snapshots.
+        if (next_ms <= k_uptime_get()) { next_ms = k_uptime_get() + 1000; }
     }
-
-    // Schedule the next transmission.
-    (void)k_work_reschedule(
-        &context->delayed,
-        K_SECONDS(1)
-    );
 }

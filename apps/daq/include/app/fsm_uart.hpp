@@ -30,6 +30,8 @@ private:
 
     void handle(const protocol::Message& message);
     void reply(const protocol::Message& message);
+    void reply_status(uint32_t id);
+    void send_frame(const char* buffer, int length);
 };
 
 #endif

@@ -52,7 +52,7 @@ int Servo::setPulseWidth(uint32_t pulse_us) {
         return -EINVAL;
     }
 
-    if (!device_is_ready(pwm_.dev)) {
+    if (!initialized_ || !device_is_ready(pwm_.dev)) {
         return -ENODEV;
     }
 

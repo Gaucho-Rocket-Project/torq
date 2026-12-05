@@ -24,7 +24,7 @@ void print_servo_status(const struct shell* sh, size_t servo_num, ::gse::control
     const auto [period, pulse, duty] = status;
     shell_print(
         sh,
-        "Servo %d: \n\tPeriod: %u us\n\tPulse: %u us\n\tDuty: %.2f%%\n",
+        "Servo %zu: \n\tPeriod: %u us\n\tPulse: %u us\n\tDuty: %.2f%%\n",
         servo_num,
         period,
         pulse,
@@ -38,7 +38,7 @@ int parse_servo_index(const struct shell* sh, const char* arg, size_t* out_idx)
     const unsigned long servo_num = strtoul(arg, &end, 10);
 
     if (end == arg || *end != '\0' || servo_num < 1 || servo_num > MAX_SERVOS) {
-        shell_error(sh, "Valid servo numbers: 1-%d", MAX_SERVOS);
+        shell_error(sh, "Valid servo numbers: 1-%u", MAX_SERVOS);
         return -EINVAL;
     }
 

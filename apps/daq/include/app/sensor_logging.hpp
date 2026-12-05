@@ -2,6 +2,7 @@
 #define APP_SENSOR_LOGGING_H
 
 #include <stdint.h>
+#include "sensor_protocol.hpp"
 
 class Thermocouples;
 class PressureTransducers;
@@ -33,6 +34,8 @@ int start();
 // Waits for all active workers to terminate their current operation.
 int stop();
 bool active();
+// Live snapshot: reads at 1 Hz when stopped, uses worker caches while recording.
+int snapshot(protocol::Sensors& sensors);
 
 } // sensor_logging
 

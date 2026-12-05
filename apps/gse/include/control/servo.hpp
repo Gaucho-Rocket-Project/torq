@@ -2,6 +2,7 @@
 #define CONTROL_SERVO_H
 
 #include <stdint.h>
+#include "control/servo_request.hpp"
 #include <zephyr/drivers/pwm.h>
 
 namespace gse::control {
@@ -15,9 +16,9 @@ struct ServoStatus {
 class Servo {
 public:
     static constexpr uint32_t PERIOD_US  = 20000;
-    static constexpr uint32_t MIN_US     = 500;
+    static constexpr uint32_t MIN_US     = SERVO_MIN_US;
     static constexpr uint32_t CENTER_US  = 1500;
-    static constexpr uint32_t MAX_US     = 2500;
+    static constexpr uint32_t MAX_US     = SERVO_MAX_US;
 
     [[nodiscard]] int initialize(const pwm_dt_spec& pwm);
     [[nodiscard]] int disable();
@@ -33,8 +34,8 @@ public:
 
     [[nodiscard]] int getStatus(ServoStatus *status) const;
 private:
-    pwm_dt_spec pwm_;
-    bool initialized_;
+    pwm_dt_spec pwm_{};
+    bool initialized_ = false;
     uint64_t period_usec_{0};
     uint64_t pulse_usec_{0};
     float duty_cycle_{0.0f};

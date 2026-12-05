@@ -1,55 +1,55 @@
-
-/*
- * NUCLEO-H753ZI (MB1364)
- *
- * Servo PWM:
- *   STM32 pin: PD14
- *   Header:    D10 / CN7 pin 16
- *   Timer:     TIM4 Channel 3
- *   Frequency: 50 Hz
+/* NUCLEO-H753ZI (MB1364): four independent 50 Hz servo outputs.
+ * Servo 1: PD14 / D10 / CN7-16  / TIM4_CH3
+ * Servo 2: PD15 / D9  / CN7-18  / TIM4_CH4
+ * Servo 3: PE9  / D6  / CN10-4  / TIM1_CH1
+ * Servo 4: PE11 / D5  / CN10-6  / TIM1_CH2
  */
-
 #include <zephyr/dt-bindings/pwm/pwm.h>
+#include <zephyr/dt-bindings/gpio/gpio.h>
 
 / {
+    relay_outputs {
+        compatible = "gpio-leds";
+        /* Active-high input to an external relay driver; never drive the coil directly. */
+        timed_relay: timed_relay { gpios = <&gpiog 12 GPIO_ACTIVE_HIGH>; };
+    };
     servo_outputs {
         compatible = "pwm-leds";
-
-        servo_pwm1: servo_pwm1 {
-            pwms = <&pwm4 3 PWM_MSEC(20)
-                    PWM_POLARITY_NORMAL>;
-        };
+        servo_pwm1: servo_pwm1 { pwms = <&pwm4 3 PWM_MSEC(20) PWM_POLARITY_NORMAL>; };
+        servo_pwm2: servo_pwm2 { pwms = <&pwm4 4 PWM_MSEC(20) PWM_POLARITY_NORMAL>; };
+        servo_pwm3: servo_pwm3 { pwms = <&pwm1 1 PWM_MSEC(20) PWM_POLARITY_NORMAL>; };
+        servo_pwm4: servo_pwm4 { pwms = <&pwm1 2 PWM_MSEC(20) PWM_POLARITY_NORMAL>; };
+    };
+    aliases {
+        test-uart = &lpuart1;
+        daq-uart = &lpuart1;
     };
 };
 
+/* Both timer clocks are 240 MHz with this board's APB prescalers.
+ * Divide by 240 for a 1 MHz counter and 1 us pulse resolution.
+ */
 &timers4 {
     status = "okay";
-
-    /*
-     * Timer clock: approximately 240 MHz
-     *
-     * Prescaler = 239
-     * Counter clock = 240 MHz / (239 + 1)
-     *               = 1 MHz
-     *
-     * 20 ms period = 20,000 counts
-     */
     st,prescaler = <239>;
-
     pwm4: pwm {
         status = "okay";
-
-        pinctrl-0 = <&tim4_ch3_pd14>;
+        pinctrl-0 = <&tim4_ch3_pd14 &tim4_ch4_pd15>;
+        pinctrl-names = "default";
+    };
+};
+&timers1 {
+    status = "okay";
+    st,prescaler = <239>;
+    pwm1: pwm {
+        status = "okay";
+        pinctrl-0 = <&tim1_ch1_pe9 &tim1_ch2_pe11>;
         pinctrl-names = "default";
     };
 };
 
-&spi1 {
-    status = "disabled";
-};
+/* SPI1's default chip select also uses PD14. */
+&spi1 { status = "disabled"; };
 
-/ {
-    aliases {
-        test-uart = &lpuart1;
-    };
-};
+/* UART idles high, including while the DAQ is disconnected or booting. */
+&lpuart1_rx_pb7 { bias-pull-up; };

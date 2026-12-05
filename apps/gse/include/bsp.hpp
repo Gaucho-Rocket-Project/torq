@@ -9,7 +9,7 @@
 
 #include "control/servo.hpp"
 
-#define MAX_SERVOS 1
+#define MAX_SERVOS ::gse::control::SERVO_COUNT
 
 namespace gse::bsp {
 
@@ -29,24 +29,24 @@ struct Board {
  */
 namespace pins {
 
-constexpr uint8_t SERVO_PORT_PIN = 14;  // PD14
+// In servo number order: PD14/TIM4_CH3, PD15/TIM4_CH4,
+// PE9/TIM1_CH1, PE11/TIM1_CH2. See the board overlay and doc/servo-pins.md.
 constexpr uint8_t GREEN_LED_PIN  = 0;   // PB0
 constexpr uint8_t YELLOW_LED_PIN = 1;   // PE1
 
-constexpr uint8_t SERVO_PWM_CHANNEL = 3; // TIM4 CH3
+
 
 } // namespace pins
 
 /**
  * @brief Servo configuration.
  */
-extern ::gse::control::Servo servo1;
+extern ::gse::control::Servo servo1, servo2, servo3, servo4;
 extern ::gse::control::Servo* servos[MAX_SERVOS];
 
 /**
  * @brief Access hardware devices defined by devicetree.
  */
-const pwm_dt_spec& servoPwm();
 const gpio_dt_spec& greenLed();
 const gpio_dt_spec& yellowLed();
 

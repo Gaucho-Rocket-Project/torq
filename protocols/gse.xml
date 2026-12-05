@@ -5,6 +5,33 @@
     <version>3</version>
     <dialect>0</dialect>
 
+    <enums>
+        <enum name="DAQ_CONTROL_ACTION">
+            <entry value="1" name="DAQ_CONTROL_ACTION_START"><description>Start SD logging.</description></entry>
+            <entry value="2" name="DAQ_CONTROL_ACTION_STOP"><description>Stop logging, leave SD mounted.</description></entry>
+            <entry value="3" name="DAQ_CONTROL_ACTION_EJECT"><description>Stop, flush and unmount SD.</description></entry>
+        </enum>
+        <enum name="DAQ_CONTROL_STAGE">
+            <entry value="0" name="DAQ_CONTROL_STAGE_QUEUED"><description>GSE sent the UART request; DAQ has not confirmed it.</description></entry>
+            <entry value="1" name="DAQ_CONTROL_STAGE_ACCEPTED"><description>DAQ accepted the operation; not yet complete.</description></entry>
+            <entry value="2" name="DAQ_CONTROL_STAGE_COMPLETED"><description>DAQ confirmed successful completion.</description></entry>
+            <entry value="3" name="DAQ_CONTROL_STAGE_FAILED"><description>Operation failed.</description></entry>
+            <entry value="4" name="DAQ_CONTROL_STAGE_REJECTED"><description>Operation was rejected.</description></entry>
+            <entry value="5" name="DAQ_CONTROL_STAGE_TIMEOUT"><description>No final UART reply; outcome unknown. Retry the same ID.</description></entry>
+        </enum>
+        <enum name="DAQ_CONTROL_RESULT">
+            <entry value="0" name="DAQ_CONTROL_RESULT_NONE"><description>No final result.</description></entry>
+            <entry value="1" name="DAQ_CONTROL_RESULT_SUCCESS"><description>Operation completed successfully.</description></entry>
+            <entry value="2" name="DAQ_CONTROL_RESULT_INVALID_REQUEST"><description>Invalid command or reused ID with different command.</description></entry>
+            <entry value="3" name="DAQ_CONTROL_RESULT_INVALID_STATE"><description>Busy or DAQ state does not permit operation.</description></entry>
+            <entry value="4" name="DAQ_CONTROL_RESULT_INTERNAL_ERROR"><description>UART unavailable or DAQ operation failed.</description></entry>
+        </enum>
+        <enum name="RELAY_OUTPUT_STATE">
+            <entry value="0" name="RELAY_OUTPUT_STATE_OFF"><description>GPIO commanded inactive; no contact feedback.</description></entry>
+            <entry value="1" name="RELAY_OUTPUT_STATE_ON"><description>GPIO commanded active; local timer is running.</description></entry>
+            <entry value="2" name="RELAY_OUTPUT_STATE_FAULT"><description>GPIO operation failed; physical state unknown.</description></entry>
+        </enum>
+    </enums>
     <messages>
         <message id="42000" name="GSE_STATUS">
             <description>
@@ -26,6 +53,61 @@
                    name="system_state">
                 GSE operating state.
             </field>
+        </message>
+        <message id="42001" name="DAQ_SENSORS">
+            <description>One Hz DAQ live snapshot. Invalid values must be masked; timestamps use DAQ uptime. Latest samples, not averages.</description>
+            <field type="uint32_t" name="sequence">Snapshot counter; wraps at 32 bits.</field>
+            <field type="uint32_t" name="time_boot_ms">DAQ snapshot uptime in ms.</field>
+            <field type="uint32_t" name="temperature_time_ms">DAQ uptime when temperatures were acquired.</field>
+            <field type="uint32_t" name="pressure_time_ms">DAQ uptime when pressure inputs were acquired.</field>
+            <field type="uint32_t" name="acceleration_time_ms">DAQ uptime when acceleration was acquired.</field>
+            <field type="int32_t[4]" name="temperature_mc">Thermocouple temperatures in millidegrees Celsius; use tc_valid_mask.</field>
+            <field type="int32_t[4]" name="cold_junction_mc">Cold-junction temperatures in millidegrees Celsius; use cj_valid_mask.</field>
+            <field type="int32_t[4]" name="pressure_ua">Pressure input loop currents in microamperes; no pressure calibration is applied.</field>
+            <field type="int32_t[3]" name="acceleration_mg">Acceleration XYZ in milli-g; use acceleration_flags bit 0.</field>
+            <field type="uint16_t[4]" name="pressure_raw">Pressure ADC counts, ordered PC0 through PC3.</field>
+            <field type="int16_t[3]" name="acceleration_raw">Raw acceleration XYZ counts.</field>
+            <field type="uint8_t[4]" name="tc_fault">MAX31856 fault registers; use fault_valid_mask.</field>
+            <field type="uint8_t" name="tc_enabled_mask">Enabled thermocouple channels, bits 0 through 3.</field>
+            <field type="uint8_t" name="tc_valid_mask">Valid thermocouple temperatures, bits 0 through 3.</field>
+            <field type="uint8_t" name="cj_valid_mask">Valid cold-junction temperatures, bits 0 through 3.</field>
+            <field type="uint8_t" name="fault_valid_mask">Valid fault registers, bits 0 through 3.</field>
+            <field type="uint8_t" name="pressure_valid_mask">Valid ADC/current measurements, bits 0 through 3; does not certify sensor connection.</field>
+            <field type="uint8_t" name="acceleration_flags">Bit 0 valid XYZ; bit 1 FIFO overrun reported for this sample.</field>
+            <field type="uint8_t" name="logging">1 when SD acquisition workers are active, otherwise 0.</field>
+        </message>
+        <message id="42002" name="DAQ_CONTROL">
+            <description>Read/write DAQ control via the GSE. Retry a pending request with the same ID and action. IDs and duplicate records are not persistent across restarts.</description>
+            <field type="uint32_t" name="request_id">Unique operation ID from the ground app.</field>
+            <field type="uint8_t" name="target_system">GSE system ID.</field>
+            <field type="uint8_t" name="target_component">GSE component ID.</field>
+            <field type="uint8_t" name="action" enum="DAQ_CONTROL_ACTION">Requested operation.</field>
+        </message>
+        <message id="42003" name="DAQ_CONTROL_ACK">
+            <description>Progress or final result from GSE/DAQ. Only COMPLETED with SUCCESS confirms the operation.</description>
+            <field type="uint32_t" name="request_id">Ground request ID.</field>
+            <field type="uint8_t" name="target_system">Ground system ID.</field>
+            <field type="uint8_t" name="target_component">Ground component ID.</field>
+            <field type="uint8_t" name="action" enum="DAQ_CONTROL_ACTION">Original operation.</field>
+            <field type="uint8_t" name="stage" enum="DAQ_CONTROL_STAGE">Operation progress.</field>
+            <field type="uint8_t" name="result" enum="DAQ_CONTROL_RESULT">Result detail.</field>
+        </message>
+        <message id="42004" name="GSE_RELAY_CONTROL">
+            <description>Timed GSE relay output. ON requires the latest next_token from GSE_RELAY_STATUS. Zero duration always commands OFF and invalidates queued ON tokens. Never automatically retry with a new token.</description>
+            <field type="uint32_t" name="token">GSE-issued one-use ON token. Tokens are volatile across GSE reboot.</field>
+            <field type="uint32_t" name="duration_ms" units="ms">1-60000 for timed ON; 0 for immediate OFF.</field>
+            <field type="uint8_t" name="target_system">GSE system ID.</field>
+            <field type="uint8_t" name="target_component">GSE component ID.</field>
+        </message>
+        <message id="42005" name="GSE_RELAY_STATUS">
+            <description>GSE relay GPIO state, after commands and at 1 Hz. Reports commanded output, not measured contacts. Timer shutoff is independent of network availability.</description>
+            <field type="uint32_t" name="next_token">Token required for the next ON command.</field>
+            <field type="uint32_t" name="request_token">Token in the last received command; zero before any command.</field>
+            <field type="uint32_t" name="remaining_ms" units="ms">Time remaining on GSE timer, zero when not active.</field>
+            <field type="uint8_t" name="target_system">Ground system ID.</field>
+            <field type="uint8_t" name="target_component">Ground component ID.</field>
+            <field type="uint8_t" name="state" enum="RELAY_OUTPUT_STATE">Commanded GPIO state.</field>
+            <field type="uint8_t" name="result" enum="MAV_RESULT">Last command result, or FAILED if timer GPIO shutoff failed.</field>
         </message>
     </messages>
 </mavlink>

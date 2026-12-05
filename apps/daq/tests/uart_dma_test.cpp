@@ -29,7 +29,7 @@ int main() {
         assert(fake.rx && fake.next && fake.rx != fake.next);
         assert(uart.write(nullptr, 0) == 0);
         assert(uart.write(nullptr, 1) == -EINVAL);
-        uint8_t oversized[129]{}; assert(uart.write(oversized, sizeof oversized) == -EMSGSIZE);
+        uint8_t oversized[257]{}; assert(uart.write(oversized, sizeof oversized) == -EMSGSIZE);
 
         // Caller storage can change immediately. Active DMA storage cannot change.
         char reply[] = "RTC TIME UNSET\r\n";
@@ -41,6 +41,12 @@ int main() {
         complete_tx(); run_work(); assert(transmitted() == "heartbeat\r\n");
         for (int i = 0; i < 8; ++i) { complete_tx(); drain_work(); }
         assert(!fake.tx);
+
+        // A complete heartbeat + sensor frame exceeds the old 128-byte limit.
+        const std::string telemetry(232, 's');
+        assert(uart.write(reinterpret_cast<const uint8_t*>(telemetry.data()), telemetry.size()) == 0);
+        run_work(); assert(transmitted() == telemetry);
+        complete_tx(); drain_work();
 
         // Start failures and aborts release the active slot and advance the queue.
         assert(send(uart, "failed") == 0); assert(send(uart, "next") == 0);

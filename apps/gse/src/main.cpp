@@ -1,6 +1,8 @@
 #include <zephyr/logging/log.h>
 
 #include "bsp.hpp"
+#include "control/relay.hpp"
+#include "daq/link.hpp"
 
 #include "network/transport_manager.hpp"
 #include "network/mavlink_service.hpp"
@@ -9,6 +11,17 @@ LOG_MODULE_REGISTER(gse, LOG_LEVEL_INF);
 
 int main() {
     LOG_INF("GSE Firmware Starting");
+
+    const int relay_result = gse::relay::initialize();
+    if (relay_result != 0) {
+        LOG_ERR("Relay GPIO initialization failed: %d", relay_result);
+        return relay_result;
+    }
+
+    const int daq_result = gse::daq::initialize();
+    if (daq_result < 0) {
+        LOG_ERR("DAQ UART initialization failed: %d", daq_result);
+    }
 
     const int bsp_result = gse::bsp::initialize();
 

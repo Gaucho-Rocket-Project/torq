@@ -2,6 +2,8 @@
 #define NETWORK_MAVLINK_SERVICE_H
 
 #include "network/transport_manager.hpp"
+#include "daq/control.hpp"
+#include "control/relay.hpp"
 
 #include <gse/mavlink.h>
 #include <stdint.h>
@@ -48,6 +50,8 @@ private:
      * @brief Transmits the GSE MAVLink heartbeat.
      */
     void sendHeartbeat();
+    void sendRelayStatus(const gse::relay::Status& status);
+    void sendDaqReply(const gse::daq::ControlReply& reply);
 
     /**
      * @brief Sends an acknowledgment for a MAVLink command.

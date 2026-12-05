@@ -20,7 +20,7 @@ public:
     int init();
 
     // Copies a complete message. 0 means queued, not physically transmitted.
-    // Thread context only; -ENOSPC if full, -EMSGSIZE above 128 bytes.
+    // Thread context only; -ENOSPC if full, -EMSGSIZE above 256 bytes.
     int write(const uint8_t* data, size_t length);
 
     // Returns 0 if a byte was received.
@@ -30,7 +30,7 @@ public:
 private:
     // This object must outlive all DMA transfers and scheduled work.
     struct TxMessage {
-        uint8_t bytes[128];
+        uint8_t bytes[256];
         size_t length;
     };
     struct WorkContext {

@@ -1,6 +1,8 @@
 #include "app/fsm_uart.hpp"
 #include "app/fsm.hpp"
 #include "uart.hpp"
+#include "drivers/sd.hpp"
+#include <string.h>
 
 #include <zephyr/logging/log.h>
 #include <errno.h>
@@ -14,7 +16,11 @@ using protocol::Result;
 void FsmUart::reply(const protocol::Message& message)
 {
     char buffer[128];
-    int ret = protocol::encode(message, buffer, sizeof(buffer));
+    send_frame(buffer, protocol::encode(message, buffer, sizeof(buffer)));
+}
+
+void FsmUart::send_frame(const char* buffer, int ret)
+{
     if (ret >= 0) {
         k_mutex_lock(&tx_mutex_, K_FOREVER);
         ret = uart_.write(reinterpret_cast<const uint8_t*>(buffer), ret);
@@ -23,6 +29,27 @@ void FsmUart::reply(const protocol::Message& message)
     if (ret < 0) {
         LOG_WRN("FSM reply could not be queued: %d", ret);
     }
+}
+
+void FsmUart::reply_status(uint32_t id)
+{
+    protocol::Status status;
+    status.request_id = id;
+    switch (fsm_.state()) {
+    case FSM::State::IDLE: status.state = protocol::DaqState::IDLE; break;
+    case FSM::State::LOGGING: status.state = protocol::DaqState::LOGGING; break;
+    case FSM::State::STOPPING: status.state = protocol::DaqState::STOPPING; break;
+    case FSM::State::ERROR: status.state = protocol::DaqState::ERROR; break;
+    case FSM::State::EJECTED: status.state = protocol::DaqState::EJECTED; break;
+    }
+    const auto sd = storage::SDCard::instance().status();
+    status.sd_mounted = sd.mounted;
+    static_assert(sizeof(status.folder) == sizeof(sd.session_directory));
+    memcpy(status.folder, sd.session_directory, sizeof(status.folder));
+    status.error = fsm_.last_error();
+    status.sd_error = sd.last_write_error;
+    char buffer[128];
+    send_frame(buffer, protocol::encode(status, buffer, sizeof(buffer)));
 }
 
 void FsmUart::handle(const protocol::Message& message)
@@ -43,6 +70,11 @@ void FsmUart::handle(const protocol::Message& message)
         } else {
             reply({message.request_id, MessageType::REJECTED, Result::INVALID_REQUEST});
         }
+        return;
+    }
+
+    if (message.command == Command::STATUS) {
+        reply_status(message.request_id);
         return;
     }
 

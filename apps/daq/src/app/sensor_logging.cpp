@@ -38,6 +38,19 @@ enum Mode {
 atomic_t mode = Stopped;
 
 K_MUTEX_DEFINE(control_mutex);
+k_spinlock sample_lock{};
+storage::SensorSample latest_temperature{}, latest_pressure{}, latest_acceleration{};
+
+void cache_sample(const storage::SensorSample& sample)
+{
+    const auto key = k_spin_lock(&sample_lock);
+    switch (sample.type) {
+    case storage::SampleType::Temperature: latest_temperature = sample; break;
+    case storage::SampleType::Pressure: latest_pressure = sample; break;
+    case storage::SampleType::Acceleration: latest_acceleration = sample; break;
+    }
+    k_spin_unlock(&sample_lock, key);
+}
 
 unsigned workers_pending = 0;
 
@@ -165,6 +178,7 @@ void sampling_thread(void* argument, void*, void*)
                 k_cyc_to_us_floor64(k_cycle_get_32() - start_cycles)
             );
 
+            cache_sample(sample);
             (void)storage::SDCard::instance().enqueue(sample);
         }
         k_sem_give(&workers_stopped);
@@ -247,6 +261,7 @@ void acceleration_thread(void*, void*, void*)
                         k_cyc_to_us_floor64(k_cycle_get_32() - start_cycles)
                     );
 
+                cache_sample(sample);
                 (void)storage::SDCard::instance().enqueue(sample);
             }
         }
@@ -353,6 +368,13 @@ int start()
         accelerometer_driver->ready() &&
         accelerometer_driver->clear_fifo() == 0;
 
+    {
+        const auto key = k_spin_lock(&sample_lock);
+        latest_temperature = {};
+        latest_pressure = {};
+        latest_acceleration = {};
+        k_spin_unlock(&sample_lock, key);
+    }
     ++acceleration_run;
 
     k_sem_reset(&workers_stopped);
@@ -424,6 +446,88 @@ int stop()
 
     k_mutex_unlock(&control_mutex);
 
+    return 0;
+}
+
+int snapshot(protocol::Sensors& output)
+{
+    // Serialize idle sensor reads with start/stop. Running workers remain the
+    // sole owners of sensor IO; snapshotting never drains their FIFO or SD queue.
+    k_mutex_lock(&control_mutex, K_FOREVER);
+    if (tc_driver == nullptr) {
+        k_mutex_unlock(&control_mutex);
+        return -ENODEV;
+    }
+    const bool running = atomic_get(&mode) == Running;
+    if (atomic_get(&mode) == Stopped) {
+        storage::SensorSample sample{};
+        sample.type = storage::SampleType::Temperature;
+        timestamp_sample(sample);
+        acquire_temperature(sample);
+        cache_sample(sample);
+        sample = {};
+        sample.type = storage::SampleType::Pressure;
+        timestamp_sample(sample);
+        acquire_pressure(sample);
+        cache_sample(sample);
+        sample = {};
+        sample.type = storage::SampleType::Acceleration;
+        timestamp_sample(sample);
+        if (accelerometer_driver->ready()) {
+            // The FIFO holds recent data even while logging is stopped. Keep
+            // the newest entry from one bounded drain, preserving overrun info.
+            for (unsigned i = 0; i < ADXL345::FIFO_DEPTH; ++i) {
+                ADXL345::Reading reading{};
+                const int ret = accelerometer_driver->read(reading);
+                if (ret < 0) {
+                    if (ret != -EAGAIN) { sample.acceleration_valid = false; }
+                    break;
+                }
+                memcpy(sample.acceleration_raw, reading.raw, sizeof(reading.raw));
+                memcpy(sample.acceleration_mg, reading.mg, sizeof(reading.mg));
+                sample.acceleration_valid = true;
+                sample.acceleration_fifo_overrun |= reading.fifo_overrun;
+            }
+        }
+        cache_sample(sample);
+    }
+    storage::SensorSample temperature, pressure, acceleration;
+    {
+        const auto key = k_spin_lock(&sample_lock);
+        temperature = latest_temperature;
+        pressure = latest_pressure;
+        acceleration = latest_acceleration;
+        k_spin_unlock(&sample_lock, key);
+    }
+    protocol::Sensors s;
+    s.time_boot_ms = k_ticks_to_us_floor64(k_uptime_ticks()) / 1000;
+    s.temperature_time_ms = temperature.uptime_ms;
+    s.pressure_time_ms = pressure.uptime_ms;
+    s.acceleration_time_ms = acceleration.uptime_ms;
+    s.logging = running;
+    s.tc_enabled_mask = tc_driver->enabled_mask();
+    memcpy(s.temperature_mc, temperature.temperature_mc, sizeof(s.temperature_mc));
+    memcpy(s.cold_junction_mc, temperature.cold_junction_mc, sizeof(s.cold_junction_mc));
+    memcpy(s.tc_fault, temperature.tc_fault, sizeof(s.tc_fault));
+    memcpy(s.pressure_raw, pressure.pressure_raw, sizeof(s.pressure_raw));
+    memcpy(s.pressure_ua, pressure.pressure_ua, sizeof(s.pressure_ua));
+    memcpy(s.acceleration_raw, acceleration.acceleration_raw, sizeof(s.acceleration_raw));
+    memcpy(s.acceleration_mg, acceleration.acceleration_mg, sizeof(s.acceleration_mg));
+    // Never advertise old cached data as currently valid after a worker stalls.
+    if (static_cast<uint32_t>(s.time_boot_ms - s.temperature_time_ms) <= 3000) {
+        s.tc_valid_mask = temperature.tc_valid_mask;
+        s.cj_valid_mask = temperature.cj_valid_mask;
+        s.fault_valid_mask = temperature.fault_valid_mask;
+    }
+    if (static_cast<uint32_t>(s.time_boot_ms - s.pressure_time_ms) <= 3000) {
+        s.pressure_valid_mask = pressure.pressure_valid_mask;
+    }
+    if (static_cast<uint32_t>(s.time_boot_ms - s.acceleration_time_ms) <= 3000) {
+        s.acceleration_flags = (acceleration.acceleration_valid ? 1 : 0) |
+                              (acceleration.acceleration_fifo_overrun ? 2 : 0);
+    }
+    output = s;
+    k_mutex_unlock(&control_mutex);
     return 0;
 }
 

@@ -9,13 +9,16 @@ LOG_MODULE_REGISTER(bsp, LOG_LEVEL_INF);
 
 namespace gse::bsp {
 
-::gse::control::Servo servo1;
-::gse::control::Servo* servos[MAX_SERVOS] = {&servo1};
+::gse::control::Servo servo1, servo2, servo3, servo4;
+::gse::control::Servo* servos[MAX_SERVOS] = {&servo1, &servo2, &servo3, &servo4};
 
 namespace {
 
 static const pwm_dt_spec servo_pwm[MAX_SERVOS] = {
-    PWM_DT_SPEC_GET(DT_NODELABEL(servo_pwm1))
+    PWM_DT_SPEC_GET(DT_NODELABEL(servo_pwm1)),
+    PWM_DT_SPEC_GET(DT_NODELABEL(servo_pwm2)),
+    PWM_DT_SPEC_GET(DT_NODELABEL(servo_pwm3)),
+    PWM_DT_SPEC_GET(DT_NODELABEL(servo_pwm4))
 };
 
 
@@ -44,9 +47,9 @@ int initialize()
 
     LOG_INF("Initializing %s", Board::NAME);
 
-    for (int i = 0; i < MAX_SERVOS; ++i) {
+    for (unsigned i = 0; i < MAX_SERVOS; ++i) {
         if (!pwm_is_ready_dt(&servo_pwm[i])) {
-            LOG_ERR("Servo PWM %d device not ready", i+1);
+            LOG_ERR("Servo PWM %u device not ready", i+1);
             return -ENODEV;
         }
     }
@@ -81,20 +84,20 @@ int initialize()
         return ret;
     }
     
-    for (int i = 0; i < MAX_SERVOS; ++i) {
+    for (unsigned i = 0; i < MAX_SERVOS; ++i) {
         ret = servos[i]->initialize(servo_pwm[i]);
         if (ret != 0) {
-            LOG_ERR("Servo %d initialization failed: %d", i+1, ret);
+            LOG_ERR("Servo %u initialization failed: %d", i+1, ret);
             return ret;
         }
-        LOG_INF("PWM %d frequency: %llu cycles/sec", i+1, servos[i]->getCyclesPerSecond());
-        LOG_INF("PWM %d period: %u us", i+1, servos[i]->getPeriod());
+        LOG_INF("PWM %u frequency: %llu cycles/sec", i+1, servos[i]->getCyclesPerSecond());
+        LOG_INF("PWM %u period: %u us", i+1, servos[i]->getPeriod());
     }
 
-    for (int i = 0; i < MAX_SERVOS; ++i) {
+    for (unsigned i = 0; i < MAX_SERVOS; ++i) {
         ret = pwm_set_pulse_dt(&servo_pwm[i], 0);
         if (ret != 0) {
-            LOG_ERR("Servo %d PWM initialization failed", i+1);
+            LOG_ERR("Servo %u PWM initialization failed", i+1);
             return ret;
         }
     }
