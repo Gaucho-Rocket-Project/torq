@@ -32,6 +32,7 @@ class WindowTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.store = QSettings(os.path.join(self.tmp.name, "s.ini"), QSettings.IniFormat)
+        self.store.setValue("log/folder", os.path.join(self.tmp.name, "logs"))
         self.windows = []
 
     def tearDown(self):

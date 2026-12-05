@@ -17,6 +17,8 @@ Behaves like src/network/mavlink_service.cpp on torq/main:
 
 servo_count = 1 matches torq/main today (MAX_SERVOS 1); 4 is the planned board.
 ``loss`` drops that fraction of packets in each direction, to show retries.
+``status_hz`` > 0 also sends GSE_STATUS (protocols/gse.xml) at that rate. torq/main
+defines that message but does not send it, so the default is 0.
 """
 from __future__ import annotations
 
@@ -25,6 +27,8 @@ import socket
 import time
 
 from pymavlink.dialects.v20 import common as mavlink2
+
+from gse_dialect import gse_status_encode
 
 BOARD_SYSTEM_ID = 1
 BOARD_COMPONENT_ID = 1
@@ -39,11 +43,17 @@ FIRMWARE_MAX_US = 2500
 class SimBoard:
     def __init__(self, board=("127.0.0.1", 14551), ground=("127.0.0.1", 14550),
                  servo_count: int = 1, loss: float = 0.0, clock=time.monotonic,
-                 seed: int | None = None) -> None:
+                 seed: int | None = None, status_hz: float = 0.0) -> None:
         self.board = board
         self.ground = ground
         self.servo_count = servo_count
         self.loss = loss
+        self.status_hz = status_hz
+        self.status_pressure_psi = 650.0     # simulated value for the placeholder field
+        self.status_state = 0
+        self.status_sent = 0
+        self._opened_at = 0.0
+        self._next_status = 0.0
         self.clock = clock
         self.rng = random.Random(seed)
         self.mav = mavlink2.MAVLink(None, srcSystem=BOARD_SYSTEM_ID,
@@ -64,6 +74,8 @@ class SimBoard:
         sock.setblocking(False)
         self._sock = sock
         self._next_heartbeat = self.clock()
+        self._opened_at = self.clock()
+        self._next_status = self._opened_at
 
     def close(self) -> None:
         if self._sock is not None:
@@ -98,6 +110,12 @@ class SimBoard:
                 mavlink2.MAV_TYPE_GENERIC, mavlink2.MAV_AUTOPILOT_INVALID, 0, 0,
                 mavlink2.MAV_STATE_STANDBY))
             self._next_heartbeat = now + HEARTBEAT_PERIOD_S
+        if self.status_hz > 0 and now >= self._next_status:
+            pressure = self.status_pressure_psi + self.rng.gauss(0.0, 0.5)
+            self._send(gse_status_encode(int((now - self._opened_at) * 1000),
+                                         pressure, self.status_state))
+            self.status_sent += 1
+            self._next_status = now + 1.0 / self.status_hz
         for _ in range(200):
             try:
                 data, (ip, _port) = self._sock.recvfrom(4096)

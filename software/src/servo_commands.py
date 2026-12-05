@@ -6,8 +6,12 @@ does not say which servo or pulse width it is for. So:
 * Each servo has at most one *current* command. A new user input on that
   servo replaces it at once and stops the old command's retries.
 * A current command is resent every ``retry_interval_s`` (MAVLink
-  ``confirmation`` + 1 each time) until an ACK is matched to it. Several
-  servos can be retrying at the same time.
+  ``confirmation`` + 1 each time) until an ACK is matched to it, for at most
+  ``retry_timeout_s / retry_interval_s`` sends (10 s: 20 sends at 500 ms, 40 at
+  250 ms). One interval after the last send it gives up and the servo shows
+  "no ACK". Counting sends rather than time keeps the number exact when the
+  poll timer runs late. Several servos can be retrying at the same time.
+  An ACK that still arrives for the given-up command is recorded.
 * ACKs are matched to sends oldest-first: the board handles packets in the
   order it receives them and answers each one. A send with no ACK after
   ``expiry_s`` is treated as lost and dropped from the matching queue
@@ -34,6 +38,7 @@ PRESETS_US = (1000, 1500, 2000)
 
 DEFAULT_RETRY_INTERVAL_S = 0.5
 EXPIRY_FRACTION = 0.6      # a send is presumed lost after 60 % of the retry interval
+DEFAULT_RETRY_TIMEOUT_S = 10.0   # give up after this long's worth of sends with no ACK
 
 # MAV_RESULT values (MAVLink common.xml)
 RESULT_ACCEPTED = 0
@@ -70,6 +75,7 @@ class ServoState:
     result: int | None = None         # MAV_RESULT of the matched ACK
     rtt_ms: float | None = None       # matched send -> ACK
     unsupported: bool = False         # board answered DENIED for this servo number
+    timed_out: bool = False           # gave up: no ACK within the retry timeout
 
 
 @dataclass
@@ -103,15 +109,22 @@ class ServoCommander:
     def __init__(self, send: SendFn, clock: Callable[[], float] = time.monotonic,
                  retry_interval_s: float = DEFAULT_RETRY_INTERVAL_S,
                  expiry_s: float | None = None, log: LogFn | None = None,
-                 servo_count: int = SERVO_COUNT) -> None:
+                 servo_count: int = SERVO_COUNT,
+                 retry_timeout_s: float = DEFAULT_RETRY_TIMEOUT_S) -> None:
         self._send = send
         self._clock = clock
         self.retry_interval_s = retry_interval_s
+        self.retry_timeout_s = retry_timeout_s
         self._expiry_s = expiry_s
         self._log = log or (lambda message: None)
         self.servos = [ServoState(n) for n in range(1, servo_count + 1)]
         self._outstanding: deque[_Send] = deque()
         self.stats = Stats()
+
+    @property
+    def max_sends(self) -> int:
+        """Sends of one command before giving up: retry timeout / retry interval."""
+        return max(1, round(self.retry_timeout_s / self.retry_interval_s))
 
     @property
     def expiry_s(self) -> float:
@@ -137,6 +150,7 @@ class ServoCommander:
         st.generation += 1
         st.commanded_us = pulse_us
         st.pending = True
+        st.timed_out = False
         st.attempts = 0
         st.result = None
         st.rtt_ms = None
@@ -162,16 +176,24 @@ class ServoCommander:
         now = self._clock()
         self._expire(now)
         for st in self.servos:
-            if st.pending and now - st.last_sent_at >= self.retry_interval_s:
-                if st.attempts == 1 or st.attempts % 10 == 0:
-                    self._log(f"Servo {st.number}: no ACK yet, resending "
-                              f"{st.commanded_us} µs (send {st.attempts + 1})")
-                self._transmit(st)
+            if not st.pending or now - st.last_sent_at < self.retry_interval_s:
+                continue
+            if st.attempts >= self.max_sends:       # the last send had its interval too
+                st.pending = False
+                st.timed_out = True
+                self._log(f"Servo {st.number}: no ACK for {st.commanded_us} µs after "
+                          f"{self.retry_timeout_s:g} seconds ({st.attempts} sends) - gave up")
+                continue
+            if st.attempts == 1 or st.attempts % 10 == 0:
+                self._log(f"Servo {st.number}: no ACK yet, resending "
+                          f"{st.commanded_us} µs (send {st.attempts + 1})")
+            self._transmit(st)
 
     def cancel_all(self) -> None:
         """Stop every retry (e.g. on disconnect)."""
         for st in self.servos:
             st.pending = False
+            st.timed_out = False
         self._outstanding.clear()
 
     # ---------------------------------------------------------------- ACKs
@@ -193,11 +215,13 @@ class ServoCommander:
 
         sent = self._outstanding.popleft()
         st = self.servo(sent.servo)
-        if sent.generation != st.generation or not st.pending:
+        if sent.generation != st.generation or not (st.pending or st.timed_out):
             self.stats.stale += 1          # older command, or a retry of an already ACKed one
             return
 
+        late = " (after giving up)" if st.timed_out else ""
         st.pending = False
+        st.timed_out = False
         st.result = result
         st.rtt_ms = (now - sent.sent_at) * 1000.0
         self.stats.matched += 1
@@ -208,16 +232,19 @@ class ServoCommander:
             st.unsupported = False
         tries = f" (send {sent.attempt})" if sent.attempt > 1 else ""
         self._log(f"Servo {st.number}: {st.commanded_us} µs {result_name(result)} "
-                  f"in {st.rtt_ms:.0f} ms{tries}")
+                  f"in {st.rtt_ms:.0f} ms{tries}{late}")
 
 
-def describe(st: ServoState) -> tuple[str, str]:
+def describe(st: ServoState, retry_timeout_s: float = DEFAULT_RETRY_TIMEOUT_S) -> tuple[str, str]:
     """(status text, level) for a servo row; level: none / pending / ok / bad."""
     if st.commanded_us is None:
         return "No command sent since connecting", "none"
     head = f"Commanded {st.commanded_us} µs"
     if st.pending:
         return f"{head} - waiting for ACK (send {st.attempts})", "pending"
+    if st.timed_out:
+        return (f"{head} - NO ACK after {retry_timeout_s:g} seconds - gave up; "
+                "press Send to try again"), "bad"
     if st.result is None:
         return f"{head} - stopped (not connected)", "none"
     if st.result == RESULT_ACCEPTED:

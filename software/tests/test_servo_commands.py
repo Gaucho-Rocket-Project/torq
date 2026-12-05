@@ -62,12 +62,80 @@ class CommandTests(unittest.TestCase):
         self.assertEqual(len(h.sent), 4, "no more resends after the ACK")
         self.assertEqual(h.cmd.stats.retries, 3)
 
-    def test_retries_never_give_up_on_their_own(self):
+    def test_retries_give_up_after_10_seconds(self):
         h = Harness(retry=0.5)
         h.cmd.command(1, 1500)
-        h.advance(60)
+        h.advance(9.9)
         self.assertTrue(h.cmd.servo(1).pending)
-        self.assertEqual(len(h.sent), 121)
+        h.advance(0.2)
+        st = h.cmd.servo(1)
+        self.assertFalse(st.pending)
+        self.assertTrue(st.timed_out)
+        self.assertEqual(len(h.sent), 20, "first send + resends at 0.5 ... 9.5 s")
+        h.advance(30)
+        self.assertEqual(len(h.sent), 20, "nothing more after giving up")
+        text, level = S.describe(st)
+        self.assertIn("NO ACK after 10 seconds - gave up", text)
+        self.assertNotIn("sends", text)
+        self.assertEqual(level, "bad")
+        self.assertIn("gave up", h.log[-1])
+
+    def test_send_limit_follows_the_retry_interval(self):
+        for retry, sends in ((0.5, 20), (0.25, 40), (1.0, 10), (0.1, 100), (5.0, 2)):
+            with self.subTest(retry=retry):
+                h = Harness(retry=retry)
+                h.cmd.command(1, 1500)
+                self.assertEqual(h.cmd.max_sends, sends)
+                h.advance(retry * sends + 1, step=1 / 128)
+                self.assertTrue(h.cmd.servo(1).timed_out)
+                self.assertEqual(len(h.sent), sends)
+
+    def test_send_limit_holds_when_the_timer_runs_late(self):
+        h = Harness(retry=0.25)
+        h.cmd.command(1, 1500)
+        h.advance(15, step=0.02)           # 20 ms poll: resends land at ~0.26 s, not 0.25 s
+        self.assertTrue(h.cmd.servo(1).timed_out)
+        self.assertEqual(len(h.sent), 40, "still 40 sends, though it took over 10 s")
+
+    def test_changing_the_interval_mid_command_changes_the_limit(self):
+        h = Harness(retry=0.5)
+        h.cmd.command(1, 1500)
+        h.advance(2)                       # 5 sends so far
+        h.cmd.retry_interval_s = 0.25      # the user sets 250 ms
+        h.advance(20)
+        self.assertEqual(len(h.sent), 40)
+
+    def test_new_input_after_giving_up_starts_a_fresh_10_seconds(self):
+        h = Harness(retry=0.5)
+        h.cmd.command(1, 1500)
+        h.advance(10.5)
+        h.cmd.command(1, 1600)
+        self.assertTrue(h.cmd.servo(1).pending)
+        self.assertFalse(h.cmd.servo(1).timed_out)
+        h.advance(9.0)
+        self.assertTrue(h.cmd.servo(1).pending)
+
+    def test_late_ack_after_giving_up_is_recorded(self):
+        h = Harness(retry=0.5)
+        h.cmd = S.ServoCommander(h.send, clock=h.clock, retry_interval_s=0.5, expiry_s=2.0,
+                                 log=h.log.append)
+        h.cmd.command(1, 1500)
+        h.advance(10.1)                    # gave up at 10 s; the 9.5 s send is still unexpired
+        self.assertTrue(h.cmd.servo(1).timed_out)
+        h.cmd.handle_ack(SERVO, S.RESULT_ACCEPTED)
+        st = h.cmd.servo(1)
+        self.assertEqual(st.result, S.RESULT_ACCEPTED)
+        self.assertFalse(st.timed_out)
+        self.assertIn("after giving up", h.log[-1])
+
+    def test_timeout_is_per_servo(self):
+        h = Harness(retry=0.5)
+        h.cmd.command(1, 1500)
+        h.advance(5)
+        h.cmd.command(2, 1500)
+        h.advance(5.5)
+        self.assertTrue(h.cmd.servo(1).timed_out)
+        self.assertTrue(h.cmd.servo(2).pending)
 
     def test_new_input_cuts_off_that_servos_retries_immediately(self):
         h = Harness(retry=0.5)

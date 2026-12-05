@@ -7,7 +7,9 @@ torq/main (src/network/ethernet_transport.*, mavlink_service.cpp):
   * it treats HEARTBEAT from system 250 / component 1 as "ground station
     connected" (3 s timeout);
   * it runs COMMAND_LONG MAV_CMD_DO_SET_SERVO (param1 = servo, param2 = pulse
-    in us) and answers with COMMAND_ACK.
+    in us) and answers with COMMAND_ACK;
+  * protocols/gse.xml also defines GSE_STATUS (id 42000), which torq/main does
+    not send yet; the parser understands it (gse_dialect.py).
 
 Modes:
   direct  the laptop's Ethernet adapter is 192.168.10.1 and talks to the board;
@@ -24,6 +26,8 @@ import socket
 from dataclasses import dataclass
 
 from pymavlink.dialects.v20 import common as mavlink2
+
+import gse_dialect  # noqa: F401  (adds torq's GSE_STATUS message to the parser)
 
 GROUND_SYSTEM_ID = 250
 GROUND_COMPONENT_ID = 1
