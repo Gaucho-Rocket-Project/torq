@@ -6,7 +6,7 @@ import time
 import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
-from pymavlink.dialects.v20 import common as mavlink2      # noqa: E402
+import gse_mavlink as mavlink2                              # noqa: E402
 
 from servo_commands import ServoCommander, RESULT_ACCEPTED, RESULT_DENIED  # noqa: E402
 from sim_board import SimBoard                              # noqa: E402
@@ -78,7 +78,7 @@ class LinkTests(unittest.TestCase):
         self.assertTrue(self.p.pump(1.0, lambda: len(self.acks()) == 2))
         a1, a2 = self.acks()
         self.assertEqual((a1.command, a1.result), (mavlink2.MAV_CMD_DO_SET_SERVO, RESULT_ACCEPTED))
-        self.assertEqual(a2.result, RESULT_DENIED, "torq/main has MAX_SERVOS 1")
+        self.assertEqual(a2.result, RESULT_DENIED, "a board with one servo output")
         self.assertEqual(self.p.board.pulses_us, [1800])
         self.assertEqual((a1.target_system, a1.target_component), (250, 1))
 
@@ -103,9 +103,9 @@ class LinkTests(unittest.TestCase):
         self.assertTrue(self.p.pump(1.0, lambda: len(self.acks()) == 3))
         self.p.pump(0.1)
         self.assertEqual([a.result for a in self.acks()],
-                         [RESULT_DENIED, mavlink2.MAV_RESULT_FAILED, mavlink2.MAV_RESULT_UNSUPPORTED],
-                         "non-integer -> DENIED, out of range -> FAILED, other command -> "
-                         "UNSUPPORTED, wrong target system -> no reply")
+                         [RESULT_DENIED, RESULT_DENIED, mavlink2.MAV_RESULT_UNSUPPORTED],
+                         "non-integer or out of range -> DENIED (decode_servo_request), other "
+                         "command -> UNSUPPORTED, wrong target system -> no reply")
 
     def test_board_ignores_other_source_addresses(self):
         self.p = Pair(servos=1)
@@ -147,6 +147,67 @@ class LinkTests(unittest.TestCase):
             MavlinkUdpLink(missing).open()
         self.assertIn("static IP", str(ctx.exception))
         self.assertIn("192.168.10.1", bind_help(DEFAULT_ENDPOINTS["direct"], OSError(10049, "x")))
+
+    def of(self, kind):
+        return [m for m in self.p.received if m.get_type() == kind]
+
+    def test_default_board_has_four_servos_and_the_firmware_range(self):
+        self.p = Pair(servos=4)
+        self.p.link.send_set_servo(4, 500)
+        self.p.link.send_set_servo(3, 2500)
+        self.assertTrue(self.p.pump(1.0, lambda: len(self.acks()) == 2))
+        self.assertEqual([a.result for a in self.acks()], [RESULT_ACCEPTED, RESULT_ACCEPTED])
+        self.assertEqual(self.p.board.pulses_us, [None, None, 2500, 500])
+
+    def test_relay_status_and_a_timed_pulse(self):
+        self.p = Pair()
+        self.assertTrue(self.p.pump(1.0, lambda: self.of("GSE_RELAY_STATUS")))
+        status = self.of("GSE_RELAY_STATUS")[-1]
+        self.assertEqual((status.target_system, status.target_component, status.state), (250, 1, 0))
+        self.p.link.send_relay_control(status.next_token, 200)
+        self.assertTrue(self.p.pump(1.0, lambda: any(m.request_token == status.next_token
+                                                     for m in self.of("GSE_RELAY_STATUS"))))
+        reply = [m for m in self.of("GSE_RELAY_STATUS") if m.request_token == status.next_token][0]
+        self.assertEqual((reply.state, reply.result, reply.next_token),
+                         (1, RESULT_ACCEPTED, (status.next_token + 1) & 0xFFFFFFFF))
+        self.assertGreater(reply.remaining_ms, 100)
+        self.p.pump(0.3)
+        self.assertEqual(self.p.board.relay.output, 0, "the board turns it off by itself")
+        self.assertEqual(self.p.board.relay.pulses, [200])
+
+    def test_relay_and_daq_commands_from_another_system_are_ignored(self):
+        self.p = Pair()
+        stranger = mavlink2.MAVLink(None, srcSystem=7, srcComponent=1)
+        sock, dest = self.p.link._sock, (self.p.ep.remote_ip, self.p.ep.remote_port)
+        sock.sendto(stranger.gse_relay_control_encode(self.p.board.relay.next_token, 500, 1, 1)
+                    .pack(stranger), dest)
+        sock.sendto(stranger.daq_control_encode(5, 1, 1, 1).pack(stranger), dest)
+        self.p.pump(0.3)
+        self.assertEqual(self.p.board.relay.pulses, [])
+        self.assertEqual(self.of("DAQ_CONTROL_ACK"), [])
+
+    def test_daq_control_through_the_board(self):
+        self.p = Pair()
+        self.p.link.send_daq_control(77, mavlink2.DAQ_CONTROL_ACTION_START)
+        self.assertTrue(self.p.pump(2.0, lambda: any(m.stage == mavlink2.DAQ_CONTROL_STAGE_COMPLETED
+                                                     for m in self.of("DAQ_CONTROL_ACK"))))
+        stages = [m.stage for m in self.of("DAQ_CONTROL_ACK")]
+        self.assertEqual(stages, [0, 1, 2], "QUEUED, ACCEPTED, COMPLETED")
+        ack = self.of("DAQ_CONTROL_ACK")[-1]
+        self.assertEqual((ack.request_id, ack.action, ack.result, ack.target_system), (77, 1, 1, 250))
+
+    def test_daq_readings_once_a_second(self):
+        self.p = Pair()
+        self.assertTrue(self.p.pump(1.5, lambda: self.of("DAQ_SENSORS") and self.of("DAQ_LOAD_CELL")))
+        s, load = self.of("DAQ_SENSORS")[0], self.of("DAQ_LOAD_CELL")[0]
+        self.assertEqual(s.sequence, load.sequence)
+        self.assertEqual((s.get_srcSystem(), s.get_srcComponent()), (1, 1))
+
+    def test_no_daq_no_readings(self):
+        self.p = Pair()
+        self.p.board.daq.connected = False
+        self.p.pump(1.3)
+        self.assertEqual(self.of("DAQ_SENSORS"), [])
 
     def test_send_without_open_and_poll_without_open(self):
         link = MavlinkUdpLink(DEFAULT_ENDPOINTS["sim"])

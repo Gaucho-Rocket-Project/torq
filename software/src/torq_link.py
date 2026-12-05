@@ -1,15 +1,18 @@
-"""MAVLink 2 over UDP to the torq GSE board, as torq/main expects it.
+"""MAVLink 2 over UDP to the torq GSE board.
 
-torq/main (src/network/ethernet_transport.*, mavlink_service.cpp):
+The GSE firmware (apps/gse/src/network/mavlink_service.cpp, ethernet_transport):
   * board 192.168.10.2, listens on UDP 14551, sends to 192.168.10.1:14550;
   * it only accepts packets from 192.168.10.1;
   * it sends HEARTBEAT (system 1, component 1) once a second;
   * it treats HEARTBEAT from system 250 / component 1 as "ground station
     connected" (3 s timeout);
-  * it runs COMMAND_LONG MAV_CMD_DO_SET_SERVO (param1 = servo, param2 = pulse
-    in us) and answers with COMMAND_ACK;
-  * protocols/gse.xml also defines GSE_STATUS (id 42000), which torq/main does
-    not send yet; the parser understands it (gse_dialect.py).
+  * it runs COMMAND_LONG MAV_CMD_DO_SET_SERVO (param1 = servo 1-4, param2 =
+    pulse in us) and answers with COMMAND_ACK;
+  * torq's own messages (protocols/gse.xml, parsed by gse_mavlink.py):
+      DAQ_CONTROL -> DAQ_CONTROL_ACK          DAQ start / stop / eject
+      GSE_RELAY_CONTROL -> GSE_RELAY_STATUS    timed relay (IGN); status also 1 Hz
+      DAQ_SENSORS, DAQ_LOAD_CELL               DAQ readings, 1 Hz
+    They must come from / be addressed to system 250 component 1.
 
 Modes:
   direct  the laptop's Ethernet adapter is 192.168.10.1 and talks to the board;
@@ -25,9 +28,7 @@ import errno
 import socket
 from dataclasses import dataclass
 
-from pymavlink.dialects.v20 import common as mavlink2
-
-import gse_dialect  # noqa: F401  (adds torq's GSE_STATUS message to the parser)
+import gse_mavlink as mavlink2     # generated from protocols/gse.xml (tools/generate_dialect.py)
 
 GROUND_SYSTEM_ID = 250
 GROUND_COMPONENT_ID = 1
@@ -134,6 +135,15 @@ class MavlinkUdpLink:
         return self._send_message(self.mav.command_long_encode(
             BOARD_SYSTEM_ID, BOARD_COMPONENT_ID, mavlink2.MAV_CMD_DO_SET_SERVO,
             confirmation, float(servo), float(pulse_us), 0, 0, 0, 0, 0))
+
+    def send_daq_control(self, request_id: int, action: int) -> bool:
+        return self._send_message(self.mav.daq_control_encode(
+            request_id, BOARD_SYSTEM_ID, BOARD_COMPONENT_ID, action))
+
+    def send_relay_control(self, token: int, duration_ms: int) -> bool:
+        """duration_ms 1-60000 turns the relay on (needs the board's next_token); 0 turns it off."""
+        return self._send_message(self.mav.gse_relay_control_encode(
+            token, duration_ms, BOARD_SYSTEM_ID, BOARD_COMPONENT_ID))
 
     # ----------------------------------------------------------- receive
     def poll(self, max_datagrams: int = 200) -> list:

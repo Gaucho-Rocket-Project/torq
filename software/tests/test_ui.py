@@ -104,7 +104,7 @@ class WindowTests(unittest.TestCase):
         w.update_view()
         self.assertEqual(w.sim_board.pulses_us, [2000])
         self.assertIn("ACCEPTED", w.rows[0].status.text())
-        self.assertIn("DENIED: the board has no servo 2", w.rows[1].status.text())
+        self.assertIn("DENIED: the board refused servo 2", w.rows[1].status.text())
         self.assertEqual(w.rows[0].value.value(), 2000, "the preset updates the value box")
         self.assertEqual(w.rows[0].slider.value(), 2000)
 

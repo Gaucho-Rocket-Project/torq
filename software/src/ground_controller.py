@@ -1,18 +1,19 @@
 #!/usr/bin/env python3
 """Ground controller for the torq GSE board (MAVLink over UDP).
 
-Covers what torq/main defines: board and ground heartbeats, and
-MAV_CMD_DO_SET_SERVO with COMMAND_ACK, for four servos. torq/main itself has
-MAX_SERVOS 1, so the board answers DENIED for servos 2-4 until that changes;
-the window shows that per servo.
-
-It also controls the DAQ over its command UART (torq branch daq_connection:
-START_LOGGING / STOP_LOGGING / EJECT_SD and the DAQ heartbeat), through a
-USB-to-UART adapter, because the ground board does not relay it yet.
+Covers the GSE firmware on torq's daq_connection branch:
+  * board and ground heartbeats;
+  * four servos (MAV_CMD_DO_SET_SERVO + COMMAND_ACK, 500-2500 µs), one
+    command in flight at a time;
+  * IGN, the board's timed relay (GSE_RELAY_CONTROL / GSE_RELAY_STATUS), with
+    ARM, confirmation and Turn off now;
+  * DAQ SD logging: start / stop / eject through the board (DAQ_CONTROL /
+    DAQ_CONTROL_ACK), manual retry only;
+  * the DAQ's 1 Hz readings (DAQ_SENSORS, DAQ_LOAD_CELL): table, charts, CSV.
 
     python src/ground_controller.py                 # real board
-    python src/ground_controller.py --sim           # simulated torq/main board and DAQ
-    python src/ground_controller.py --sim --sim-servos 4 --sim-loss 0.3
+    python src/ground_controller.py --sim           # simulated board and DAQ
+    python src/ground_controller.py --sim --sim-loss 0.3 --sim-no-daq
 """
 from __future__ import annotations
 
@@ -45,31 +46,25 @@ from PySide6.QtWidgets import (
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from daq_commands import (                                     # noqa: E402
-    COMMAND_LABELS, DaqCommander, describe_outcome, describe_pending, next_request_id,
+from daq_control import (                                      # noqa: E402
+    ACTION_LABELS, Action, DaqControl, describe_outcome, describe_pending, next_request_id,
 )
-from daq_link import SIM_PORT, DaqLink, DaqLinkError, list_ports, open_serial  # noqa: E402
-from daq_protocol import MAX_FRAME, Command, encode          # noqa: E402
+from relay_control import (                                    # noqa: E402
+    DEFAULT_DURATION_MS, RELAY_MAX_MS, RELAY_MIN_MS, RelayControl, describe_state,
+)
+from sensor_panel import SensorPanel, load_settings as load_sensor_settings  # noqa: E402
+from sensors import SensorCsv, SensorState                     # noqa: E402
 from servo_commands import (                                   # noqa: E402
     PRESETS_US, SERVO_COUNT, SERVO_MAX_US, SERVO_MIN_US, ServoCommander, describe,
 )
-from sim_board import SimBoard                                 # noqa: E402
 from session_log import SessionLog                             # noqa: E402
-from sim_daq import SimDaqPort                                 # noqa: E402
+from sim_board import SimBoard                                 # noqa: E402
 from torq_link import (                                        # noqa: E402
-    BOARD_COMPONENT_ID, BOARD_SYSTEM_ID, DEFAULT_ENDPOINTS, GROUND_SYSTEM_ID, MODE_LABELS,
-    Endpoints, LinkError, MavlinkUdpLink,
+    BOARD_COMPONENT_ID, BOARD_SYSTEM_ID, DEFAULT_ENDPOINTS, GROUND_COMPONENT_ID,
+    GROUND_SYSTEM_ID, MODE_LABELS, Endpoints, LinkError, MavlinkUdpLink,
 )
 
-BOARD_TIMEOUT_S = 3.0          # same timeout torq/main uses for our heartbeat
-DAQ_TIMEOUT_S = 3.0            # the DAQ sends "heartbeat" once a second
-DAQ_HEARTBEAT_TEXT = ("DAQ: heartbeat not available - the DAQ sends it on its own UART "
-                      "(USART) and the ground board does not forward it to the laptop yet. "
-                      "Connect a USB-UART adapter to the DAQ in the DAQ panel to see it here.")
-DAQ_WIRING_TEXT = ("USB-UART adapter (3.3 V) to DAQ header J4: adapter TX -> pin 2 (RX, PB11), "
-                   "adapter RX -> pin 3 (TX, PB10), GND -> pin 1, pin 4 (3.3 V) unconnected. "
-                   "115200 8N1.")
-SIM_PORT_LABEL = "Simulated DAQ"
+BOARD_TIMEOUT_S = 3.0          # same timeout the board uses for our heartbeat
 LOG_FOLDER_NAME = "GSE ground controller logs"
 EJECT_CONFIRM_TEXT = ("Eject the DAQ's SD card?\n\nThis stops logging if it is running, "
                       "flushes and closes the log files and unmounts the card. Nothing is "
@@ -79,7 +74,8 @@ POLL_MS = 20
 REFRESH_MS = 100
 DEFAULT_SERVO_US = 1500
 
-LEVEL_COLOR = {"none": "#8a9299", "pending": "#f1c40f", "ok": "#2ecc71", "bad": "#e74c3c"}
+LEVEL_COLOR = {"none": "#8a9299", "pending": "#f1c40f", "ok": "#2ecc71", "bad": "#e74c3c",
+               "warn": "#f1c40f"}
 
 STYLE = """
 QWidget { background: #080b0e; color: #d8dce0; font-family: monospace; font-size: 12px; }
@@ -90,6 +86,7 @@ QPushButton:hover { border-color: #ff9b26; background: #303840; }
 QPushButton:disabled { color: #62666a; background: #111417; border-color: #292d30; }
 QPushButton#go { background: #153c2e; border-color: #378a60; }
 QPushButton#danger { background: #59211f; border-color: #b74139; }
+QPushButton#warn:checked { background: #6b4a10; border-color: #f1c40f; color: #ffe08a; }
 QComboBox, QSpinBox, QLineEdit { background: #151a1e; border: 1px solid #525b62; padding: 4px; color: #ffaf36; }
 QComboBox:disabled, QSpinBox:disabled, QLineEdit:disabled { color: #62666a; }
 QPlainTextEdit { background: #050708; border: 1px solid #41474d; color: #d4dadc; font: 12px monospace; }
@@ -121,7 +118,7 @@ class ServoRow:
         self.slider.setSingleStep(10)
         self.slider.setPageStep(100)
         self.slider.setValue(DEFAULT_SERVO_US)
-        self.slider.setMinimumWidth(160)
+        self.slider.setMinimumWidth(140)
         self.slider.setToolTip("Sets the value only - press Send to send it")
 
         self.value = QSpinBox()
@@ -194,19 +191,23 @@ class ServoRow:
 
 
 class MainWindow(QWidget):
-    def __init__(self, sim: bool = False, sim_servos: int = 1, sim_loss: float = 0.0,
-                 store: QSettings | None = None,
-                 sim_endpoints: Endpoints | None = None) -> None:
+    def __init__(self, sim: bool = False, sim_servos: int = SERVO_COUNT, sim_loss: float = 0.0,
+                 store: QSettings | None = None, sim_endpoints: Endpoints | None = None,
+                 sim_daq: bool = True, sim_daq_timeout_s: float = 30.0) -> None:
         super().__init__()
         self.sim = sim
         self.sim_servos = sim_servos
         self.sim_loss = sim_loss
+        self.sim_daq = sim_daq
+        self.sim_daq_timeout_s = sim_daq_timeout_s
         self.store = store if store is not None else QSettings("GSE", "TorqGroundController")
         self.sim_endpoints = sim_endpoints or DEFAULT_ENDPOINTS["sim"]
 
         self.link: MavlinkUdpLink | None = None
         self.sim_board: SimBoard | None = None
         self.commander: ServoCommander | None = None
+        self.daq: DaqControl | None = None
+        self.relay: RelayControl | None = None
         self.board_last_heartbeat: float | None = None
         self.board_lost_reported = False
         self.no_heartbeat_hint_shown = False
@@ -214,15 +215,10 @@ class MainWindow(QWidget):
         self.next_heartbeat = 0.0
         self.heartbeats_sent = 0
         self.last_send_error = ""
-
-        self.daq_link: DaqLink | None = None
-        self.daq: DaqCommander | None = None
-        self.sim_daq: SimDaqPort | None = None
-        self.daq_connected_at = 0.0
-        self.daq_last_heartbeat: float | None = None
-        self.daq_lost_reported = False
-        self.daq_hint_shown = False
+        self.sensors = SensorState(load_sensor_settings(self.store))
+        self.sensor_data_lost_reported = False
         self.session_log: SessionLog | None = None
+        self.sensor_csv: SensorCsv | None = None
 
         self.build_ui()
         self.load_settings()
@@ -242,8 +238,11 @@ class MainWindow(QWidget):
     def build_ui(self) -> None:
         self.setWindowTitle("GSE Ground Controller - torq (MAVLink)"
                             + ("  [SIMULATION]" if self.sim else ""))
-        self.setMinimumWidth(900)
-        self.resize(1400, 720)
+        self.setMinimumWidth(1100)
+        screen = QApplication.primaryScreen()
+        area = screen.availableGeometry() if screen is not None else None
+        self.resize(min(1750, area.width() - 40) if area else 1750,
+                    min(940, area.height() - 60) if area else 940)
         self.setStyleSheet(STYLE)
 
         outer = QVBoxLayout(self)
@@ -277,7 +276,7 @@ class MainWindow(QWidget):
         self.remote_port.setRange(1, 65535)
         conn.addWidget(self.remote_port)
 
-        conn.addWidget(QLabel("Retry every"))
+        conn.addWidget(QLabel("Servo retry every"))
         self.retry_ms = QSpinBox()
         self.retry_ms.setRange(100, 5000)
         self.retry_ms.setSingleStep(100)
@@ -296,60 +295,158 @@ class MainWindow(QWidget):
         conn.addStretch()
         outer.addLayout(conn)
 
-        # Two columns: servos | link + log.
+        # Three columns: controls | sensors | link + log.
         body = QSplitter(Qt.Horizontal)
         body.setChildrenCollapsible(False)
         outer.addWidget(body, 1)
 
-        servo_box = QGroupBox("SERVOS  /  MAV_CMD_DO_SET_SERVO  (commanded, not measured)")
-        servo_layout = QVBoxLayout(servo_box)
+        left = QWidget()
+        left_layout = QVBoxLayout(left)
+        left_layout.setContentsMargins(0, 0, 0, 0)
+        left_layout.addWidget(self.build_servo_box())
+        left_layout.addWidget(self.build_ign_box())
+        left_layout.addWidget(self.build_daq_box())
+        left_layout.addStretch(1)
+        body.addWidget(left)
+
+        self.sensor_panel = SensorPanel(self.sensors, self.store, log=self.log)
+        body.addWidget(self.sensor_panel)
+
+        body.addWidget(self.build_link_box())
+        body.setStretchFactor(0, 4)
+        body.setStretchFactor(1, 4)
+        body.setStretchFactor(2, 3)
+
+        self.log("Select the mode and connect to the torq board." if not self.sim
+                 else "Simulation: a GSE board and DAQ on localhost.")
+
+    def note(self, text: str) -> QLabel:
+        label = QLabel(text)
+        label.setWordWrap(True)
+        label.setStyleSheet(f"color: {LEVEL_COLOR['none']};")
+        return label
+
+    def build_servo_box(self) -> QGroupBox:
+        box = QGroupBox("SERVOS  /  MAV_CMD_DO_SET_SERVO  (commanded, not measured)")
+        layout = QVBoxLayout(box)
         send_note = QLabel("The presets, slider and µs box only set the value. Nothing is "
                            "sent to the board until you press Send.")
         send_note.setWordWrap(True)
         send_note.setStyleSheet(f"color: {LEVEL_COLOR['pending']}; font-weight: bold;")
-        servo_layout.addWidget(send_note)
+        layout.addWidget(send_note)
         grid = QGridLayout()
         grid.setHorizontalSpacing(10)
         grid.setVerticalSpacing(4)
         self.rows = [ServoRow(self, n, grid, (n - 1) * 2) for n in range(1, SERVO_COUNT + 1)]
-        servo_layout.addLayout(grid)
-        note = QLabel(f"Range {SERVO_MIN_US}-{SERVO_MAX_US} µs. A sent value is resent until "
-                      "the board acknowledges it; pressing Send again for that servo replaces it.")
-        note.setWordWrap(True)
-        note.setStyleSheet(f"color: {LEVEL_COLOR['none']};")
-        servo_layout.addWidget(note)
+        layout.addLayout(grid)
+        layout.addWidget(self.note(
+            f"Range {SERVO_MIN_US}-{SERVO_MAX_US} µs. One servo command is in flight at a time "
+            "(the board's ACK doesn't say which servo it is for); others wait their turn. A sent "
+            "value is resent until the board acknowledges it; Send again replaces it."))
+        return box
 
-        # Left column: servos, then the DAQ.
-        left = QWidget()
-        left_layout = QVBoxLayout(left)
-        left_layout.setContentsMargins(0, 0, 0, 0)
-        left_layout.addWidget(servo_box)
-        left_layout.addWidget(self.build_daq_box(), 1)
-        body.addWidget(left)
+    def build_ign_box(self) -> QGroupBox:
+        box = QGroupBox("IGN  /  TIMED RELAY  (GSE board PG12 / D7 / CN10 pin 2)")
+        layout = QVBoxLayout(box)
+        state_row = QHBoxLayout()
+        state_row.addWidget(QLabel("Relay output"))
+        self.ign_state_label = QLabel("")
+        self.ign_state_label.setStyleSheet("font: bold 15px monospace;")
+        state_row.addWidget(self.ign_state_label, 1)
+        layout.addLayout(state_row)
 
-        link_box = QGroupBox("LINK")
-        link_layout = QVBoxLayout(link_box)
+        row = QHBoxLayout()
+        row.addWidget(QLabel("On for"))
+        self.ign_duration = QSpinBox()
+        self.ign_duration.setRange(RELAY_MIN_MS, RELAY_MAX_MS)
+        self.ign_duration.setSingleStep(100)
+        self.ign_duration.setSuffix(" ms")
+        self.ign_duration.setValue(DEFAULT_DURATION_MS)
+        self.ign_duration.valueChanged.connect(lambda v: self.store.setValue("ign/duration_ms", v))
+        row.addWidget(self.ign_duration)
+        self.ign_arm = QPushButton("ARM")
+        self.ign_arm.setObjectName("warn")
+        self.ign_arm.setCheckable(True)
+        self.ign_arm.setToolTip("Arms IGN for one press. Esc disarms.")
+        self.ign_arm.toggled.connect(self.on_ign_arm_toggled)
+        row.addWidget(self.ign_arm)
+        self.ign_fire = QPushButton("IGN")
+        self.ign_fire.setObjectName("danger")
+        self.ign_fire.setToolTip("Turns the relay on for the set time (asks first). Needs ARM.")
+        self.ign_fire.clicked.connect(self.ign_fire_clicked)
+        row.addWidget(self.ign_fire)
+        self.ign_off = QPushButton("Turn off now")
+        self.ign_off.setToolTip("Relay OFF at once. Works whenever the link is open.")
+        self.ign_off.clicked.connect(self.ign_off_clicked)
+        row.addWidget(self.ign_off)
+        row.addStretch()
+        layout.addLayout(row)
+
+        self.ign_gate_label = QLabel("")
+        self.ign_gate_label.setWordWrap(True)
+        layout.addWidget(self.ign_gate_label)
+        self.ign_reply_label = QLabel("")
+        self.ign_reply_label.setWordWrap(True)
+        layout.addWidget(self.ign_reply_label)
+        layout.addWidget(self.note(
+            "ARM, then IGN (asks to confirm). ARM is good for one IGN; Esc disarms. The board turns "
+            "the relay off by itself when the time is up, even if the network drops. Shows the "
+            "commanded output, not the relay contacts. IGN is never resent automatically."))
+        return box
+
+    def build_daq_box(self) -> QGroupBox:
+        box = QGroupBox("DAQ  /  SD LOGGING  (DAQ_CONTROL through the GSE board)")
+        layout = QVBoxLayout(box)
+        buttons = QHBoxLayout()
+        self.daq_buttons: dict[Action, QPushButton] = {}
+        for action, name in ((Action.START, "go"), (Action.STOP, ""), (Action.EJECT, "danger")):
+            button = QPushButton(ACTION_LABELS[action])
+            if name:
+                button.setObjectName(name)
+            button.clicked.connect(lambda _checked=False, a=action: self.daq_request(a))
+            buttons.addWidget(button)
+            self.daq_buttons[action] = button
+        self.daq_buttons[Action.START].setToolTip("Allowed from IDLE or SD EJECTED")
+        self.daq_buttons[Action.STOP].setToolTip("Allowed while LOGGING; the card stays mounted")
+        self.daq_buttons[Action.EJECT].setToolTip(
+            "Stops logging, flushes and closes the files, unmounts the card")
+        self.daq_retry = QPushButton("Retry")
+        self.daq_retry.setToolTip("Send the pending request again (same request id). The DAQ "
+                                  "never carries out the same request twice.")
+        self.daq_retry.clicked.connect(self.daq_retry_clicked)
+        buttons.addWidget(self.daq_retry)
+        buttons.addStretch()
+        layout.addLayout(buttons)
+
+        self.daq_request_label = QLabel("")
+        self.daq_request_label.setWordWrap(True)
+        layout.addWidget(self.daq_request_label)
+        self.daq_state_label = QLabel("")
+        self.daq_state_label.setWordWrap(True)
+        layout.addWidget(self.daq_state_label)
+        layout.addWidget(self.note(
+            "Pull the SD card only after Eject SD shows COMPLETED. One request at a time. Nothing "
+            "is resent automatically: if a request gets no answer, press Retry. After 30 s with "
+            "no final reply from the DAQ the board reports TIMEOUT (outcome unknown)."))
+        return box
+
+    def build_link_box(self) -> QGroupBox:
+        box = QGroupBox("LINK")
+        layout = QVBoxLayout(box)
         self.board_label = QLabel("")
         self.board_label.setWordWrap(True)
-        self.daq_label = QLabel(DAQ_HEARTBEAT_TEXT)
+        self.daq_label = QLabel("")
         self.daq_label.setWordWrap(True)
-        self.daq_label.setStyleSheet(f"color: {LEVEL_COLOR['none']};")
-        self.ground_label = QLabel("")
-        self.ground_label.setWordWrap(True)
-        self.ground_label.setStyleSheet(f"color: {LEVEL_COLOR['none']};")
-        self.stats_label = QLabel("")
-        self.stats_label.setWordWrap(True)
-        self.stats_label.setStyleSheet(f"color: {LEVEL_COLOR['none']};")
-        link_layout.addWidget(self.board_label)
-        link_layout.addWidget(self.daq_label)
-        link_layout.addWidget(self.ground_label)
-        link_layout.addWidget(self.stats_label)
+        self.ground_label = self.note("")
+        self.stats_label = self.note("")
+        for label in (self.board_label, self.daq_label, self.ground_label, self.stats_label):
+            layout.addWidget(label)
         log_row = QHBoxLayout()
         log_row.addWidget(QLabel("Link log"))
         log_row.addStretch()
         self.session_log_check = QCheckBox("Save session log")
-        self.session_log_check.setToolTip("Write the link log and all DAQ traffic to a file, "
-                                          "one file per session")
+        self.session_log_check.setToolTip("Write the link log and the DAQ readings to files: "
+                                          "a session log and a sensor CSV per session")
         self.session_log_check.toggled.connect(self.on_session_log_toggled)
         log_row.addWidget(self.session_log_check)
         self.log_folder_button = QPushButton("Folder...")
@@ -360,106 +457,14 @@ class MainWindow(QWidget):
         self.log_open_button.setToolTip("Open the session log folder")
         self.log_open_button.clicked.connect(self.open_log_folder)
         log_row.addWidget(self.log_open_button)
-        link_layout.addLayout(log_row)
-        self.log_path_label = QLabel("")
-        self.log_path_label.setWordWrap(True)
+        layout.addLayout(log_row)
+        self.log_path_label = self.note("")
         self.log_path_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
-        self.log_path_label.setStyleSheet(f"color: {LEVEL_COLOR['none']};")
-        link_layout.addWidget(self.log_path_label)
+        layout.addWidget(self.log_path_label)
         self.log_view = QPlainTextEdit()
         self.log_view.setReadOnly(True)
         self.log_view.document().setMaximumBlockCount(2000)
-        link_layout.addWidget(self.log_view, 1)
-        body.addWidget(link_box)
-        body.setStretchFactor(0, 3)
-        body.setStretchFactor(1, 2)
-
-        self.log("Select the mode and connect to the torq board." if not self.sim
-                 else "Simulation: a torq/main board on localhost.")
-
-    def build_daq_box(self) -> QGroupBox:
-        box = QGroupBox("DAQ  /  UART COMMANDS  (direct serial, not through the ground board)")
-        layout = QVBoxLayout(box)
-
-        port_row = QHBoxLayout()
-        port_row.addWidget(QLabel("Port"))
-        self.daq_port = QComboBox()
-        self.daq_port.setEditable(True)            # e.g. /dev/ttyUSB0 if it isn't listed
-        self.daq_port.setMinimumWidth(260)
-        port_row.addWidget(self.daq_port, 1)
-        self.daq_refresh = QPushButton("Refresh")
-        self.daq_refresh.setToolTip("List the serial ports again")
-        self.daq_refresh.clicked.connect(self.refresh_daq_ports)
-        port_row.addWidget(self.daq_refresh)
-        self.daq_connect_button = QPushButton("Connect DAQ")
-        self.daq_connect_button.clicked.connect(self.toggle_daq)
-        port_row.addWidget(self.daq_connect_button)
-        layout.addLayout(port_row)
-
-        buttons = QHBoxLayout()
-        self.daq_buttons: dict[Command, QPushButton] = {}
-        for command, name in ((Command.START_LOGGING, "go"), (Command.STOP_LOGGING, ""),
-                              (Command.EJECT_SD, "danger")):
-            button = QPushButton(COMMAND_LABELS[command])
-            if name:
-                button.setObjectName(name)
-            button.clicked.connect(lambda _checked=False, c=command: self.daq_request(c))
-            buttons.addWidget(button)
-            self.daq_buttons[command] = button
-        self.daq_buttons[Command.START_LOGGING].setToolTip("START_LOGGING: allowed from IDLE or SD EJECTED")
-        self.daq_buttons[Command.STOP_LOGGING].setToolTip("STOP_LOGGING: allowed while LOGGING")
-        self.daq_buttons[Command.EJECT_SD].setToolTip(
-            "EJECT_SD: stops logging, flushes and closes the files, unmounts the card")
-        self.daq_abandon = QPushButton("Stop waiting")
-        self.daq_abandon.setToolTip("Stop resending the current request (the DAQ may still carry it out)")
-        self.daq_abandon.clicked.connect(self.daq_stop_waiting)
-        buttons.addWidget(self.daq_abandon)
-        buttons.addStretch()
-        layout.addLayout(buttons)
-
-        self.daq_request_label = QLabel("")
-        self.daq_request_label.setWordWrap(True)
-        layout.addWidget(self.daq_request_label)
-        self.daq_state_label = QLabel("")
-        self.daq_state_label.setWordWrap(True)
-        layout.addWidget(self.daq_state_label)
-        note = QLabel("Pull the SD card only after Eject SD shows COMPLETED. One request at a "
-                      "time; each is resent until the DAQ answers. " + DAQ_WIRING_TEXT)
-        note.setWordWrap(True)
-        note.setStyleSheet(f"color: {LEVEL_COLOR['none']};")
-        layout.addWidget(note)
-
-        term_row = QHBoxLayout()
-        term_row.addWidget(QLabel("DAQ terminal  (app> sent by the buttons, you> typed, daq< received)"))
-        term_row.addStretch()
-        self.daq_show_heartbeats = QCheckBox("Show heartbeats")
-        self.daq_show_heartbeats.setChecked(True)
-        term_row.addWidget(self.daq_show_heartbeats)
-        clear = QPushButton("Clear")
-        clear.clicked.connect(lambda: self.daq_terminal.clear())
-        term_row.addWidget(clear)
-        layout.addLayout(term_row)
-        self.daq_terminal = QPlainTextEdit()
-        self.daq_terminal.setReadOnly(True)
-        self.daq_terminal.setMinimumHeight(110)
-        self.daq_terminal.document().setMaximumBlockCount(5000)
-        layout.addWidget(self.daq_terminal, 1)
-        input_row = QHBoxLayout()
-        self.daq_raw_input = QLineEdit()
-        self.daq_raw_input.setMaxLength(MAX_FRAME - 1)     # the DAQ drops longer lines
-        self.daq_raw_input.setPlaceholderText("Line to send as is, e.g. 1,REQUEST,NONE,START_LOGGING "
-                                              "(Enter sends; an empty line resyncs the DAQ)")
-        self.daq_raw_input.setToolTip("Sent exactly as typed plus LF. Typed requests skip the Eject "
-                                      "confirmation and aren't tracked by the buttons; the DAQ "
-                                      "rejects button requests while a typed one is running.")
-        self.daq_raw_input.returnPressed.connect(self.send_daq_raw)
-        input_row.addWidget(self.daq_raw_input, 1)
-        self.daq_raw_send = QPushButton("Send line")
-        self.daq_raw_send.clicked.connect(self.send_daq_raw)
-        input_row.addWidget(self.daq_raw_send)
-        layout.addLayout(input_row)
-
-        self.refresh_daq_ports()
+        layout.addWidget(self.log_view, 1)
         return box
 
     # ------------------------------------------------------------- settings
@@ -470,6 +475,8 @@ class MainWindow(QWidget):
         for row, name in zip(self.rows, list(names or [])):
             row.name.setText(str(name))
         self.retry_ms.setValue(int(self.store.value("link/retry_ms", 500)))
+        duration = int(self.store.value("ign/duration_ms", DEFAULT_DURATION_MS))
+        self.ign_duration.setValue(min(max(duration, RELAY_MIN_MS), RELAY_MAX_MS))
         enabled = str(self.store.value("log/enabled", "true")).lower() in ("true", "1")
         self.session_log_check.setChecked(enabled)     # starts the file via toggled
         self.update_log_path()
@@ -518,15 +525,20 @@ class MainWindow(QWidget):
         self.store.setValue(f"link/{mode}/remote_port", ep.remote_port)
 
     def on_retry_changed(self, value: int) -> None:
-        for commander in (self.commander, self.daq):
-            if commander is not None:
-                commander.retry_interval_s = value / 1000.0
+        if self.commander is not None:
+            self.commander.retry_interval_s = value / 1000.0
         self.store.setValue("link/retry_ms", value)
 
     # ------------------------------------------------------------ connection
     @property
     def connected(self) -> bool:
         return self.link is not None and self.link.is_open
+
+    def board_ok(self, now: float | None = None) -> bool:
+        """Connected and the board's heartbeat is fresh."""
+        now = time.monotonic() if now is None else now
+        return (self.connected and self.board_last_heartbeat is not None
+                and now - self.board_last_heartbeat <= BOARD_TIMEOUT_S)
 
     def toggle_connection(self) -> None:
         if self.connected:
@@ -546,9 +558,10 @@ class MainWindow(QWidget):
             return False
 
         if mode == "sim":
-            board = SimBoard(board=(ep.remote_ip, ep.remote_port),
-                             ground=(ep.local_ip, ep.local_port),
-                             servo_count=self.sim_servos, loss=self.sim_loss)
+            board = SimBoard(board=(ep.remote_ip, ep.remote_port), ground=(ep.local_ip, ep.local_port),
+                             servo_count=self.sim_servos, loss=self.sim_loss,
+                             daq_timeout_s=self.sim_daq_timeout_s)
+            board.daq.connected = self.sim_daq
             try:
                 board.open()
             except OSError as exc:
@@ -557,12 +570,15 @@ class MainWindow(QWidget):
                 self.flash_status("Could not connect", LEVEL_COLOR["bad"])
                 return False
             self.sim_board = board
-            self.log(f"Simulated torq/main board with {self.sim_servos} servo(s)"
+            self.log(f"Simulated GSE board with {self.sim_servos} servo(s)"
+                     + (", DAQ connected" if self.sim_daq else ", no DAQ")
                      + (f", {self.sim_loss:.0%} packet loss" if self.sim_loss else ""))
 
         self.link = link
-        self.commander = ServoCommander(self.send_servo_packet, retry_interval_s=self.retry_ms.value() / 1000.0,
-                                        log=self.log)
+        self.commander = ServoCommander(self.send_servo_packet,
+                                        retry_interval_s=self.retry_ms.value() / 1000.0, log=self.log)
+        self.daq = DaqControl(self.send_daq_control, self.new_daq_request_id, log=self.log)
+        self.relay = RelayControl(self.send_relay_control, log=self.log)
         self.board_last_heartbeat = None
         self.board_lost_reported = False
         self.no_heartbeat_hint_shown = False
@@ -580,6 +596,10 @@ class MainWindow(QWidget):
     def disconnect_link(self) -> None:
         if self.commander is not None:
             self.commander.cancel_all()
+        if self.daq is not None:
+            self.daq.drop("disconnected while waiting")
+        if self.relay is not None:
+            self.relay.cancel("disconnected")
         if self.link is not None:
             self.link.close()
         if self.sim_board is not None:
@@ -592,11 +612,19 @@ class MainWindow(QWidget):
 
     def closeEvent(self, event) -> None:
         if self.connected:
+            if self.relay is not None:
+                self.log("Window closing: sending IGN OFF")
+                self.relay.off()
             self.disconnect_link()
-        if self.daq_connected:
-            self.disconnect_daq()
         self.stop_session_log("window closed")
         super().closeEvent(event)
+
+    def keyPressEvent(self, event) -> None:
+        if event.key() == Qt.Key_Escape and self.relay is not None and self.relay.armed:
+            self.relay.disarm("Esc")
+            self.update_view()
+            return
+        super().keyPressEvent(event)
 
     # ---------------------------------------------------------- session log
     def log_folder(self) -> str:
@@ -614,6 +642,11 @@ class MainWindow(QWidget):
             self.stop_session_log("turned off")
         self.update_log_path()
 
+    def set_log_check(self, checked: bool) -> None:
+        self.session_log_check.blockSignals(True)
+        self.session_log_check.setChecked(checked)
+        self.session_log_check.blockSignals(False)
+
     def start_session_log(self) -> None:
         if self.session_log is not None:
             return
@@ -627,14 +660,13 @@ class MainWindow(QWidget):
         except OSError as exc:
             session.close()
             self.log(f"Session log: can't write in {session.folder}: {exc}")
-            self.session_log_check.blockSignals(True)
-            self.session_log_check.setChecked(False)
-            self.session_log_check.blockSignals(False)
+            self.set_log_check(False)
             return
         self.session_log = session
         self.log(f"Session log: writing {path}")
 
     def stop_session_log(self, reason: str) -> None:
+        self.close_sensor_csv()
         session = self.session_log
         if session is None:
             return
@@ -655,15 +687,37 @@ class MainWindow(QWidget):
         except OSError as exc:                   # disk full, USB drive pulled
             self.session_log = None
             session.close()
-            self.session_log_check.blockSignals(True)
-            self.session_log_check.setChecked(False)
-            self.session_log_check.blockSignals(False)
+            self.close_sensor_csv()
+            self.set_log_check(False)
             self.update_log_path()
             self.log(f"Session log: writing {session.path} failed ({exc}) - file logging stopped")
 
+    def sensor_csv_for_writing(self) -> SensorCsv | None:
+        """The session's sensor CSV, created with the first reading while logging is on."""
+        if self.session_log is None:
+            return None
+        if self.sensor_csv is None:
+            csv_file = SensorCsv(self.log_folder(), sim=self.sim)
+            try:
+                path = csv_file.open()
+            except OSError as exc:
+                self.log(f"Sensor CSV: can't create it in {csv_file.folder}: {exc}")
+                return None
+            self.sensor_csv = csv_file
+            self.sensor_panel.csv_name = os.path.basename(path)
+            self.log(f"Sensor CSV: writing {path}")
+        return self.sensor_csv
+
+    def close_sensor_csv(self) -> None:
+        if self.sensor_csv is not None:
+            self.sensor_csv.close()
+            self.log(f"Sensor CSV: closed {self.sensor_csv.path} ({self.sensor_csv.rows} rows)")
+            self.sensor_csv = None
+            self.sensor_panel.csv_name = ""
+
     def update_log_path(self) -> None:
         if self.session_log is not None:
-            self.log_path_label.setText(f"Saving to {self.session_log.path}")
+            self.log_path_label.setText(f"Saving to {self.session_log.path} (sensor CSV alongside)")
         else:
             self.log_path_label.setText(f"Not saving. Folder: {self.log_folder()}")
 
@@ -686,167 +740,82 @@ class MainWindow(QWidget):
             return
         QDesktopServices.openUrl(QUrl.fromLocalFile(folder))
 
+    # ------------------------------------------------------------------ IGN
+    def confirm(self, title: str, text: str) -> bool:
+        answer = QMessageBox.question(self, title, text,
+                                      QMessageBox.Yes | QMessageBox.Cancel, QMessageBox.Cancel)
+        return answer == QMessageBox.Yes
+
+    def on_ign_arm_toggled(self, checked: bool) -> None:
+        if self.relay is None or not self.connected:
+            self.ign_arm.blockSignals(True)
+            self.ign_arm.setChecked(False)
+            self.ign_arm.blockSignals(False)
+            return
+        if checked:
+            self.relay.arm()
+        else:
+            self.relay.disarm()
+        self.update_view()
+
+    def ign_fire_clicked(self) -> None:
+        if self.relay is None or not self.connected:
+            self.log("IGN: not connected")
+            return
+        blocker = self.relay.fire_blocker(self.board_ok())
+        if blocker:
+            self.log(f"IGN not sent: {blocker}")
+            return
+        duration = self.ign_duration.value()
+        if not self.confirm("IGN", f"Fire IGN?\n\nThe relay turns ON for {duration} ms "
+                            f"({duration / 1000:g} s), then off by itself."):
+            self.relay.disarm("IGN cancelled")
+            self.update_view()
+            return
+        self.relay.fire(duration, self.board_ok())
+        self.update_view()
+
+    def ign_off_clicked(self) -> None:
+        if self.relay is None or not self.connected:
+            self.log("IGN OFF: not connected")
+            return
+        self.relay.off()
+        self.update_view()
+
+    def send_relay_control(self, token: int, duration_ms: int) -> bool:
+        ok = self.link is not None and self.link.send_relay_control(token, duration_ms)
+        self._note_send_error(ok)
+        return ok
+
     # ------------------------------------------------------------------ DAQ
-    @property
-    def daq_connected(self) -> bool:
-        return self.daq_link is not None and self.daq_link.is_open
-
-    def refresh_daq_ports(self) -> None:
-        current = self.daq_port.currentData() or self.daq_port.currentText().strip()
-        wanted = current or str(self.store.value("daq/port", ""))
-        self.daq_port.clear()
-        if self.sim:
-            self.daq_port.addItem(SIM_PORT_LABEL, SIM_PORT)
-        for port in list_ports():
-            self.daq_port.addItem(port.label(), port.device)
-        index = self.daq_port.findData(wanted) if wanted else 0
-        if index >= 0:
-            self.daq_port.setCurrentIndex(index)
-        elif wanted:
-            self.daq_port.setEditText(wanted)
-
-    def selected_daq_port(self) -> str:
-        text = self.daq_port.currentText().strip()
-        data = self.daq_port.currentData()
-        if data and text == self.daq_port.itemText(self.daq_port.currentIndex()):
-            return data
-        return text
-
-    def toggle_daq(self) -> None:
-        if self.daq_connected:
-            self.disconnect_daq()
-        else:
-            self.connect_daq()
-
-    def connect_daq(self) -> bool:
-        device = self.selected_daq_port()
-        if not device:
-            self.log("DAQ: no serial port selected - plug in the USB-UART adapter and press Refresh")
-            return False
-        if device == SIM_PORT:
-            self.sim_daq = SimDaqPort(loss=self.sim_loss)
-            port, name = self.sim_daq, SIM_PORT_LABEL
-        else:
-            try:
-                port = open_serial(device)
-            except DaqLinkError as exc:
-                self.log(f"DAQ ERROR: {exc}")
-                return False
-            name = device
-            self.store.setValue("daq/port", device)
-        self.daq_link = DaqLink(port, name)
-        self.daq = DaqCommander(self.send_daq_message, self.new_daq_request_id,
-                                retry_interval_s=self.retry_ms.value() / 1000.0, log=self.log)
-        self.daq_connected_at = time.monotonic()
-        self.daq_last_heartbeat = None
-        self.daq_lost_reported = False
-        self.daq_hint_shown = False
-        self.log(f"DAQ: opened {name} at 115200 8N1"
-                 + (f" ({self.sim_loss:.0%} line loss)" if device == SIM_PORT and self.sim_loss else ""))
-        self.update_view()
-        return True
-
-    def disconnect_daq(self, reason: str = "") -> None:
-        if self.daq is not None and self.daq.busy:
-            self.daq.abandon()
-        if self.daq_link is not None:
-            self.daq_link.close()
-        self.daq_link = None
-        self.sim_daq = None
-        self.log("DAQ: disconnected" + (f" - {reason}" if reason else ""))
-        self.update_view()
-
     def new_daq_request_id(self) -> int:
         last = int(self.store.value("daq/last_request_id", 0))
         request_id = next_request_id(last)
         self.store.setValue("daq/last_request_id", request_id)
         return request_id
 
-    def send_daq_message(self, message) -> bool:
-        ok = self.daq_link is not None and self.daq_link.send(message)
-        line = encode(message).decode("ascii").rstrip("\n")
-        if not ok and self.daq_link is not None:
-            self.log(f"DAQ: send failed: {self.daq_link.last_error}")
-            line += "   [send failed]"
-        self.daq_terminal_line("app>", line)
+    def send_daq_control(self, request_id: int, action: int) -> bool:
+        ok = self.link is not None and self.link.send_daq_control(request_id, action)
+        self._note_send_error(ok)
         return ok
 
-    def send_daq_raw(self) -> None:
-        text = self.daq_raw_input.text()
-        if not self.daq_connected:
-            self.log("DAQ terminal: not connected - line not sent")
-            return
-        try:
-            data = (text + "\n").encode("ascii")
-        except UnicodeEncodeError:
-            self.log("DAQ terminal: only plain ASCII can be sent")
-            return
-        ok = self.daq_link.send_raw(data)
-        self.daq_terminal_line("you>", text + ("" if ok else f"   [send failed: {self.daq_link.last_error}]"))
-        if ok:
-            self.daq_raw_input.clear()
-
-    def daq_terminal_line(self, who: str, text: str, heartbeat: bool = False) -> None:
-        self.write_session({"app>": "APP>", "you>": "YOU>", "daq<": "DAQ<"}[who], text)
-        if heartbeat and not self.daq_show_heartbeats.isChecked():
-            return
-        stamp = QTime.currentTime().toString("HH:mm:ss.zzz")
-        self.daq_terminal.appendPlainText(f"{stamp}  {who} {text}")
-
-    def confirm(self, title: str, text: str) -> bool:
-        answer = QMessageBox.question(self, title, text,
-                                      QMessageBox.Yes | QMessageBox.Cancel, QMessageBox.Cancel)
-        return answer == QMessageBox.Yes
-
-    def daq_request(self, command: Command) -> None:
-        if self.daq is None or not self.daq_connected:
+    def daq_request(self, action: Action) -> None:
+        if self.daq is None or not self.connected:
             self.log("DAQ: not connected - request not sent")
             return
         if self.daq.busy:
-            self.log("DAQ: a request is still waiting for its answer - wait, or press Stop waiting")
+            self.log("DAQ: a request is still pending - wait for it, or press Retry")
             return
-        if command is Command.EJECT_SD and not self.confirm("Eject SD card", EJECT_CONFIRM_TEXT):
+        if action is Action.EJECT and not self.confirm("Eject SD card", EJECT_CONFIRM_TEXT):
             self.log("DAQ: Eject SD cancelled")
             return
-        self.daq.request(command)
+        self.daq.request(action)
         self.update_view()
 
-    def daq_stop_waiting(self) -> None:
-        if self.daq is not None:
-            self.daq.abandon()
+    def daq_retry_clicked(self) -> None:
+        if self.daq is not None and self.connected:
+            self.daq.retry()
         self.update_view()
-
-    def poll_daq(self, now: float) -> None:
-        discarded = self.daq_link.discarded
-        try:
-            events = self.daq_link.poll()
-        except OSError as exc:              # adapter unplugged
-            self.disconnect_daq(f"port error: {exc}")
-            return
-        if self.daq_link.discarded != discarded:
-            self.daq_terminal_line("daq<", f"[line over {MAX_FRAME - 1} bytes - discarded]")
-        for event in events:
-            self.daq_terminal_line("daq<", event.text, heartbeat=event.kind == "heartbeat")
-            if event.kind == "heartbeat":
-                if self.daq_last_heartbeat is None:
-                    self.log("DAQ heartbeat received")
-                elif self.daq_lost_reported:
-                    self.log("DAQ heartbeat back")
-                self.daq_last_heartbeat = now
-                self.daq_lost_reported = False
-            elif event.kind == "reply":
-                self.daq.handle_reply(event.message)
-            elif event.text:
-                self.log(f"DAQ sent: {event.text[:100]}")
-        self.daq.tick()
-        if self.daq_last_heartbeat is None:
-            if not self.daq_hint_shown and now - self.daq_connected_at > DAQ_TIMEOUT_S:
-                self.daq_hint_shown = True
-                self.log("No DAQ heartbeat yet. Check: DAQ powered and running the daq_connection "
-                         "firmware, adapter TX/RX not swapped, common GND, and the right port.")
-        elif not self.daq_lost_reported and now - self.daq_last_heartbeat > DAQ_TIMEOUT_S:
-            self.daq_lost_reported = True
-            self.log(f"DAQ heartbeat LOST (none for {DAQ_TIMEOUT_S:.0f} s)")
 
     # ---------------------------------------------------------------- sends
     def send_servo_packet(self, servo: int, pulse_us: int, confirmation: int) -> bool:
@@ -871,11 +840,9 @@ class MainWindow(QWidget):
 
     # ----------------------------------------------------------------- loop
     def on_poll(self) -> None:
-        now = time.monotonic()
-        if self.daq_connected:
-            self.poll_daq(now)
         if not self.connected:
             return
+        now = time.monotonic()
         if self.sim_board is not None:
             self.sim_board.poll()
         for msg in self.link.poll():
@@ -888,7 +855,13 @@ class MainWindow(QWidget):
             self.heartbeats_sent += ok
             self.next_heartbeat = now + HEARTBEAT_PERIOD_S
         self.commander.tick()
+        self.relay.tick()
         self.check_board_link(now)
+
+    @staticmethod
+    def for_us(msg) -> bool:
+        return (msg.target_system == GROUND_SYSTEM_ID
+                and msg.target_component == GROUND_COMPONENT_ID)
 
     def handle_message(self, msg, now: float) -> None:
         kind = msg.get_type()
@@ -903,6 +876,38 @@ class MainWindow(QWidget):
             self.board_lost_reported = False
         elif kind == "COMMAND_ACK":
             self.commander.handle_ack(msg.command, msg.result)
+        elif kind == "DAQ_CONTROL_ACK":
+            if self.for_us(msg):
+                self.daq.handle_ack(msg.request_id, msg.action, msg.stage, msg.result)
+        elif kind == "GSE_RELAY_STATUS":
+            if self.for_us(msg):
+                self.relay.handle_status(msg.next_token, msg.request_token, msg.remaining_ms,
+                                         msg.state, msg.result)
+        elif kind == "DAQ_SENSORS":
+            first = self.sensors.latest is None
+            snap = self.sensors.handle_sensors(msg)
+            if first or self.sensor_data_lost_reported:
+                self.log("DAQ sensor data " + ("received" if first else "back"))
+            self.sensor_data_lost_reported = False
+            self.write_session("SENS", self.sensors.summary(snap))
+            csv_file = self.sensor_csv_for_writing()
+            if csv_file is not None:
+                self.write_csv(lambda: csv_file.write_sensors(snap, self.sensors.settings))
+        elif kind == "DAQ_LOAD_CELL":
+            snap = self.sensors.handle_load(msg)
+            self.write_session("LOAD", self.sensors.load_summary(snap))
+            csv_file = self.sensor_csv_for_writing()
+            if csv_file is not None:
+                self.write_csv(lambda: csv_file.write_load(snap))
+
+    def write_csv(self, write) -> None:
+        try:
+            write()
+        except OSError as exc:
+            path = self.sensor_csv.path if self.sensor_csv else ""
+            self.sensor_csv = None
+            self.sensor_panel.csv_name = ""
+            self.log(f"Sensor CSV: writing {path} failed ({exc}) - stopped")
 
     def check_board_link(self, now: float) -> None:
         if self.board_last_heartbeat is None:
@@ -911,10 +916,15 @@ class MainWindow(QWidget):
                 self.log("No board heartbeat yet. Check: board powered and on the cable, board "
                          f"at {self.link.endpoints.remote_ip}, and Windows Firewall allowing "
                          f"inbound UDP {self.link.endpoints.local_port} for Python.")
-            return
-        if not self.board_lost_reported and now - self.board_last_heartbeat > BOARD_TIMEOUT_S:
+        elif not self.board_lost_reported and now - self.board_last_heartbeat > BOARD_TIMEOUT_S:
             self.board_lost_reported = True
             self.log(f"Board heartbeat LOST (none for {BOARD_TIMEOUT_S:.0f} s)")
+            if self.relay is not None:
+                self.relay.disarm("board heartbeat lost")
+        age = self.sensors.age(now)
+        if age is not None and age > 3.0 and not self.sensor_data_lost_reported:
+            self.sensor_data_lost_reported = True
+            self.log("DAQ sensor data LOST (none for 3 s)")
 
     # ------------------------------------------------------------- logging
     def log(self, message: str) -> None:
@@ -924,6 +934,11 @@ class MainWindow(QWidget):
     def flash_status(self, text: str, color: str) -> None:
         self.status_label.setText(text)
         self.status_label.setStyleSheet(f"color: {color}; font-weight: bold;")
+
+    def color_label(self, label: QLabel, level: str, bold: bool = True) -> None:
+        css = f"color: {LEVEL_COLOR[level]};" + (" font-weight: bold;" if bold else "")
+        if label.styleSheet() != css:
+            label.setStyleSheet(css)
 
     # ------------------------------------------------------------ rendering
     def update_view(self) -> None:
@@ -940,11 +955,11 @@ class MainWindow(QWidget):
                 text, level = "Not connected", "none"
             else:
                 st = self.commander.servo(row.number)
-                text, level = describe(st, self.commander.retry_timeout_s)
+                text, level = describe(st, self.commander.retry_timeout_s, self.commander.active)
                 if connected and row.edited and row.value.value() != st.commanded_us:
                     text += f" | {row.value.value()} µs set, not sent - press Send"
             row.status.setText(f"{row.label}: {text}")
-            row.status.setStyleSheet(f"color: {LEVEL_COLOR[level]};")
+            self.color_label(row.status, level, bold=False)
 
         if not connected:
             board_text, level = "Board: not connected", "none"
@@ -957,13 +972,26 @@ class MainWindow(QWidget):
             else:
                 board_text, level = f"Board: connected - heartbeat {age:.1f} s ago", "ok"
         self.board_label.setText(board_text)
-        self.board_label.setStyleSheet(f"color: {LEVEL_COLOR[level]}; font-weight: bold;")
+        self.color_label(self.board_label, level)
         if level == "ok":
             self.flash_status("Connected", LEVEL_COLOR["ok"])
         elif level == "bad":
             self.flash_status("Board lost", LEVEL_COLOR["bad"])
 
+        age = self.sensors.age(now)
+        if age is None:
+            text, level = ("DAQ: no data yet - the board forwards the DAQ's readings once a second "
+                           "(the DAQ's own heartbeat line is not forwarded)"), "none"
+        elif age > 3.0:
+            text, level = f"DAQ: LOST - last reading {age:.0f} s ago", "bad"
+        else:
+            text, level = f"DAQ: alive - reading {age:.1f} s ago (seq {self.sensors.latest.sequence})", "ok"
+        self.daq_label.setText(text)
+        self.color_label(self.daq_label, level, bold=level != "none")
+
+        self.update_ign_view(now)
         self.update_daq_view(now)
+        self.sensor_panel.refresh()
 
         if connected:
             self.ground_label.setText(
@@ -976,7 +1004,7 @@ class MainWindow(QWidget):
         if self.commander is not None:
             s = self.commander.stats
             rtt = s.average_rtt_ms()
-            parts = [f"Commands {s.commands}", f"packets {s.transmissions} ({s.retries} retries)",
+            parts = [f"Servo commands {s.commands}", f"packets {s.transmissions} ({s.retries} retries)",
                      f"ACKs {s.acks}", f"RTT avg {rtt:.0f} ms" if rtt is not None else "RTT -"]
             if s.stale or s.unmatched:
                 parts.append(f"extra ACKs {s.stale + s.unmatched}")
@@ -986,34 +1014,58 @@ class MainWindow(QWidget):
         else:
             self.stats_label.setText("")
 
-    def update_daq_view(self, now: float) -> None:
-        connected = self.daq_connected
-        busy = self.daq is not None and self.daq.busy
-        self.daq_port.setEnabled(not connected)
-        self.daq_refresh.setEnabled(not connected)
-        self.daq_connect_button.setText("Disconnect DAQ" if connected else "Connect DAQ")
-        for button in self.daq_buttons.values():
-            button.setEnabled(connected and not busy)
-        self.daq_abandon.setEnabled(connected and busy)
-        self.daq_raw_input.setEnabled(connected)
-        self.daq_raw_send.setEnabled(connected)
-
-        # Heartbeat, in the LINK panel next to the board's.
-        if not connected:
-            text, level = DAQ_HEARTBEAT_TEXT, "none"
-        elif self.daq_last_heartbeat is None:
-            text, level = f"DAQ: {self.daq_link.name} open - waiting for its heartbeat", "pending"
+    def update_ign_view(self, now: float) -> None:
+        relay = self.relay if self.connected else None
+        if relay is None:
+            self.ign_state_label.setText("UNKNOWN - not connected")
+            self.color_label(self.ign_state_label, "none")
+            for w in (self.ign_arm, self.ign_fire, self.ign_off):
+                w.setEnabled(False)
+            self.ign_arm.blockSignals(True)
+            self.ign_arm.setChecked(False)
+            self.ign_arm.blockSignals(False)
+            self.ign_gate_label.setText("")
+            last = self.relay.last_reply if self.relay is not None else None
+            self.ign_reply_label.setText(last[0] if last else "")
+            if last:
+                self.color_label(self.ign_reply_label, last[1], bold=False)
+            return
+        text, level = describe_state(relay, now)
+        self.ign_state_label.setText(text)
+        self.color_label(self.ign_state_label, level)
+        board_ok = self.board_ok(now)
+        self.ign_arm.setEnabled(True)
+        self.ign_arm.blockSignals(True)
+        self.ign_arm.setChecked(relay.armed)
+        self.ign_arm.blockSignals(False)
+        self.ign_arm.setText("ARMED" if relay.armed else "ARM")
+        self.ign_fire.setEnabled(relay.can_fire(board_ok, now))
+        self.ign_off.setEnabled(True)
+        blocker = relay.fire_blocker(board_ok, now)
+        if blocker:
+            self.ign_gate_label.setText(f"IGN unavailable: {blocker}")
+            self.color_label(self.ign_gate_label, "none", bold=False)
         else:
-            age = now - self.daq_last_heartbeat
-            if age > DAQ_TIMEOUT_S:
-                text, level = f"DAQ: LOST - last heartbeat {age:.1f} s ago ({self.daq_link.name})", "bad"
-            else:
-                text, level = f"DAQ: connected - heartbeat {age:.1f} s ago ({self.daq_link.name})", "ok"
-        self.daq_label.setText(text)
-        weight = "" if level == "none" else " font-weight: bold;"
-        self.daq_label.setStyleSheet(f"color: {LEVEL_COLOR[level]};{weight}")
+            self.ign_gate_label.setText(f"IGN ARMED - IGN turns the relay on for "
+                                        f"{self.ign_duration.value()} ms")
+            self.color_label(self.ign_gate_label, "pending")
+        if relay.pending is not None:
+            self.ign_reply_label.setText(f"{relay.pending.name}: sent, waiting for the board's status")
+            self.color_label(self.ign_reply_label, "pending", bold=False)
+        elif relay.last_reply is not None:
+            self.ign_reply_label.setText(relay.last_reply[0])
+            self.color_label(self.ign_reply_label, relay.last_reply[1], bold=False)
+        else:
+            self.ign_reply_label.setText("")
 
-        # Current or last request.
+    def update_daq_view(self, now: float) -> None:
+        connected = self.connected
+        busy = self.daq is not None and self.daq.busy
+        board_ok = self.board_ok(now)
+        for button in self.daq_buttons.values():
+            button.setEnabled(connected and board_ok and not busy)
+        self.daq_retry.setEnabled(connected and busy)
+
         if self.daq is None:
             text, level = "Not connected", "none"
         elif busy:
@@ -1022,20 +1074,22 @@ class MainWindow(QWidget):
             text, level = describe_outcome(self.daq.last)
         else:
             text, level = "No request sent since connecting", "none"
-        if self.daq is not None and connected:
-            s = self.daq.stats
-            text += f"  |  requests {s.requests}, lines sent {s.transmissions} ({s.retries} resends)"
+        if connected and self.daq is not None and not board_ok:
+            text += "  |  buttons need a fresh board heartbeat"
         self.daq_request_label.setText(text)
-        self.daq_request_label.setStyleSheet(f"color: {LEVEL_COLOR[level]}; font-weight: bold;")
+        self.color_label(self.daq_request_label, level)
 
-        if self.daq is not None and self.daq.confirmed_state is not None:
-            ago = now - self.daq.confirmed_at
-            self.daq_state_label.setText(f"DAQ state, last confirmed {ago:.0f} s ago: "
-                                         f"{self.daq.confirmed_state}")
+        parts = []
+        snap = self.sensors.fresh(now)
+        if snap is not None:
+            parts.append(f"DAQ SD logging (from its readings): {'ON' if snap.logging else 'off'}")
         else:
-            self.daq_state_label.setText("DAQ state: unknown - the DAQ has no status query; "
-                                         "it is known once a request completes")
-        self.daq_state_label.setStyleSheet(f"color: {LEVEL_COLOR['none']};")
+            parts.append("DAQ SD logging: unknown (no fresh DAQ readings)")
+        if self.daq is not None and self.daq.confirmed_state is not None:
+            parts.append(f"last confirmed {now - self.daq.confirmed_at:.0f} s ago: "
+                         f"{self.daq.confirmed_state}")
+        self.daq_state_label.setText(" · ".join(parts))
+        self.color_label(self.daq_state_label, "none", bold=False)
 
 
 def main() -> int:
@@ -1045,21 +1099,22 @@ def main() -> int:
             setattr(sys, name, open(os.devnull, "w"))
     parser = argparse.ArgumentParser(description="Ground controller for the torq GSE board")
     parser.add_argument("--sim", action="store_true",
-                        help="simulate a torq/main board on localhost (no hardware)")
-    parser.add_argument("--sim-servos", type=int, choices=range(1, SERVO_COUNT + 1), default=1,
-                        help="--sim: servos the simulated board has (torq/main today: 1)")
+                        help="simulate the GSE board and DAQ on localhost (no hardware)")
+    parser.add_argument("--sim-servos", type=int, choices=range(1, SERVO_COUNT + 1),
+                        default=SERVO_COUNT, help="--sim: servos the simulated board has (default 4)")
     parser.add_argument("--sim-loss", type=float, default=0.0,
-                        help="--sim: fraction of packets (and DAQ lines) dropped each way, e.g. 0.3")
+                        help="--sim: fraction of packets dropped each way, e.g. 0.3")
+    parser.add_argument("--sim-no-daq", action="store_true",
+                        help="--sim: no DAQ behind the board (no readings; requests time out)")
     args, qt_args = parser.parse_known_args()
     app = QApplication([sys.argv[0]] + qt_args)
     app.setStyle("Fusion")
     app.setFont(QFont("Monospace", 10))
     window = MainWindow(sim=args.sim, sim_servos=args.sim_servos,
-                        sim_loss=max(0.0, min(args.sim_loss, 0.9)))
+                        sim_loss=max(0.0, min(args.sim_loss, 0.9)), sim_daq=not args.sim_no_daq)
     window.show()
     if args.sim:
         window.connect_link()
-        window.connect_daq()
     return app.exec()
 
 

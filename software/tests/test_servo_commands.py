@@ -1,4 +1,4 @@
-"""ServoCommander: retries per servo, cut-off on new input, ACK matching."""
+"""ServoCommander: one command in flight at a time, retries, give-up, ACK matching."""
 import os
 import sys
 import unittest
@@ -18,13 +18,13 @@ class Clock:
 
 
 class Harness:
-    def __init__(self, retry=0.5, send_ok=True):
+    def __init__(self, retry=0.5, send_ok=True, expiry=None):
         self.clock = Clock()
         self.sent = []                     # (servo, pulse, confirmation)
         self.log = []
         self.send_ok = send_ok
         self.cmd = S.ServoCommander(self.send, clock=self.clock, retry_interval_s=retry,
-                                    log=self.log.append)
+                                    expiry_s=expiry, log=self.log.append)
 
     def send(self, servo, pulse, confirmation):
         self.sent.append((servo, pulse, confirmation))
@@ -36,8 +36,23 @@ class Harness:
             self.clock.t += step
             self.cmd.tick()
 
+    def ack(self, result=S.RESULT_ACCEPTED, after=0.005):
+        self.clock.t += after
+        self.cmd.handle_ack(SERVO, result)
 
-class CommandTests(unittest.TestCase):
+
+class OneServoTests(unittest.TestCase):
+    def test_range_is_the_firmware_range(self):
+        self.assertEqual((S.SERVO_MIN_US, S.SERVO_MAX_US), (500, 2500))
+        h = Harness()
+        h.cmd.command(1, 500)
+        h.ack()
+        h.cmd.command(1, 2500)
+        self.assertEqual([p for _, p, _ in h.sent], [500, 2500])
+        for bad in ((0, 1500), (5, 1500), (1, 499), (1, 2501)):
+            with self.assertRaises(ValueError):
+                h.cmd.command(*bad)
+
     def test_first_send_is_immediate(self):
         h = Harness()
         h.cmd.command(2, 1500)
@@ -51,13 +66,11 @@ class CommandTests(unittest.TestCase):
         h.cmd.command(1, 1200)
         h.advance(1.5)                     # resends at 0.5, 1.0, 1.5 s
         self.assertEqual(h.sent, [(1, 1200, 0), (1, 1200, 1), (1, 1200, 2), (1, 1200, 3)])
-        h.clock.t += 0.01
-        h.cmd.handle_ack(SERVO, S.RESULT_ACCEPTED)
+        h.ack(after=0.01)
         st = h.cmd.servo(1)
         self.assertFalse(st.pending)
         self.assertEqual(st.result, S.RESULT_ACCEPTED)
-        self.assertAlmostEqual(st.rtt_ms, 10, delta=1,
-                               msg="measured from the latest send; older ones expired as lost")
+        self.assertAlmostEqual(st.rtt_ms, 10, delta=1)
         h.advance(2.0)
         self.assertEqual(len(h.sent), 4, "no more resends after the ACK")
         self.assertEqual(h.cmd.stats.retries, 3)
@@ -76,7 +89,6 @@ class CommandTests(unittest.TestCase):
         self.assertEqual(len(h.sent), 20, "nothing more after giving up")
         text, level = S.describe(st)
         self.assertIn("NO ACK after 10 seconds - gave up", text)
-        self.assertNotIn("sends", text)
         self.assertEqual(level, "bad")
         self.assertIn("gave up", h.log[-1])
 
@@ -93,17 +105,49 @@ class CommandTests(unittest.TestCase):
     def test_send_limit_holds_when_the_timer_runs_late(self):
         h = Harness(retry=0.25)
         h.cmd.command(1, 1500)
-        h.advance(15, step=0.02)           # 20 ms poll: resends land at ~0.26 s, not 0.25 s
+        h.advance(15, step=0.02)
         self.assertTrue(h.cmd.servo(1).timed_out)
-        self.assertEqual(len(h.sent), 40, "still 40 sends, though it took over 10 s")
+        self.assertEqual(len(h.sent), 40)
 
     def test_changing_the_interval_mid_command_changes_the_limit(self):
         h = Harness(retry=0.5)
         h.cmd.command(1, 1500)
-        h.advance(2)                       # 5 sends so far
-        h.cmd.retry_interval_s = 0.25      # the user sets 250 ms
+        h.advance(2)
+        h.cmd.retry_interval_s = 0.25
         h.advance(20)
         self.assertEqual(len(h.sent), 40)
+
+    def test_new_value_for_the_servo_in_flight_waits_for_the_packet_in_flight(self):
+        h = Harness(retry=0.5)
+        h.cmd.command(3, 1000)
+        h.cmd.command(3, 2000)             # the 1000 packet hasn't been answered yet
+        self.assertEqual(h.sent, [(3, 1000, 0)], "one packet in flight at a time")
+        self.assertIn("sends when the previous packet is answered", S.describe(h.cmd.servo(3))[0])
+        h.ack()                            # answers the 1000 packet: stale
+        self.assertEqual(h.cmd.stats.stale, 1)
+        self.assertEqual(h.sent[-1], (3, 2000, 0), "the new value goes out at once")
+        self.assertTrue(h.cmd.servo(3).pending)
+        h.ack()
+        self.assertFalse(h.cmd.servo(3).pending)
+        self.assertEqual(h.cmd.servo(3).commanded_us, 2000)
+
+    def test_new_value_goes_out_when_the_old_packet_is_presumed_lost(self):
+        h = Harness(retry=0.5)
+        h.cmd.command(3, 1000)
+        h.cmd.command(3, 2000)
+        h.advance(0.25)                    # before expiry (0.3 s): still waiting
+        self.assertEqual(len(h.sent), 1)
+        h.advance(0.1)
+        self.assertEqual(h.sent[-1], (3, 2000, 0))
+        self.assertNotIn((3, 1000, 1), h.sent, "the old value is never resent")
+
+    def test_new_value_between_retries_is_sent_at_once(self):
+        h = Harness(retry=0.5)
+        h.cmd.command(3, 1000)
+        h.advance(0.4)                     # first packet expired at 0.3 s
+        h.cmd.command(3, 2000)
+        self.assertEqual(h.sent, [(3, 1000, 0), (3, 2000, 0)])
+        self.assertIn("replaced before an ACK", h.log[-2])
 
     def test_new_input_after_giving_up_starts_a_fresh_10_seconds(self):
         h = Harness(retry=0.5)
@@ -115,108 +159,23 @@ class CommandTests(unittest.TestCase):
         h.advance(9.0)
         self.assertTrue(h.cmd.servo(1).pending)
 
-    def test_late_ack_after_giving_up_is_recorded(self):
-        h = Harness(retry=0.5)
-        h.cmd = S.ServoCommander(h.send, clock=h.clock, retry_interval_s=0.5, expiry_s=2.0,
-                                 log=h.log.append)
-        h.cmd.command(1, 1500)
-        h.advance(10.1)                    # gave up at 10 s; the 9.5 s send is still unexpired
-        self.assertTrue(h.cmd.servo(1).timed_out)
-        h.cmd.handle_ack(SERVO, S.RESULT_ACCEPTED)
-        st = h.cmd.servo(1)
-        self.assertEqual(st.result, S.RESULT_ACCEPTED)
-        self.assertFalse(st.timed_out)
-        self.assertIn("after giving up", h.log[-1])
-
-    def test_timeout_is_per_servo(self):
-        h = Harness(retry=0.5)
-        h.cmd.command(1, 1500)
-        h.advance(5)
-        h.cmd.command(2, 1500)
-        h.advance(5.5)
-        self.assertTrue(h.cmd.servo(1).timed_out)
-        self.assertTrue(h.cmd.servo(2).pending)
-
-    def test_new_input_cuts_off_that_servos_retries_immediately(self):
-        h = Harness(retry=0.5)
-        h.cmd.command(3, 1000)
-        h.advance(1.2)                     # 3 sends of 1000
-        h.cmd.command(3, 2000)             # new input: sent at once
-        self.assertEqual(h.sent[-1], (3, 2000, 0))
-        h.advance(0.4)                     # before the next retry is due
-        self.assertEqual([p for _, p, _ in h.sent if p == 1000], [1000, 1000, 1000])
-        h.advance(0.2)
-        self.assertEqual(h.sent[-1], (3, 2000, 1), "only the new value is resent")
-        self.assertNotIn((3, 1000, 3), h.sent)
-
-    def test_many_quick_inputs_each_send_once_and_only_the_last_retries(self):
-        h = Harness(retry=0.5)
-        for us in (1000, 1100, 1200, 1300, 1400):
-            h.cmd.command(4, us)
-            h.clock.t += 0.02
-            h.cmd.tick()
-        self.assertEqual([p for _, p, _ in h.sent], [1000, 1100, 1200, 1300, 1400])
-        h.advance(0.6)
-        self.assertEqual(h.sent[-1], (4, 1400, 1))
-
-    def test_each_servo_retries_independently_at_the_same_time(self):
-        h = Harness(retry=0.5)
-        h.cmd.command(1, 1100)
-        h.clock.t += 0.1
-        h.cmd.command(2, 1200)
-        h.advance(1.05)
-        servo1 = [c for s, _, c in h.sent if s == 1]
-        servo2 = [c for s, _, c in h.sent if s == 2]
-        self.assertEqual(servo1, [0, 1, 2])
-        self.assertEqual(servo2, [0, 1, 2])
-        self.assertTrue(h.cmd.servo(1).pending and h.cmd.servo(2).pending)
-
-    def test_acks_matched_oldest_first(self):
-        h = Harness()
-        h.cmd.command(1, 1100)
-        h.cmd.command(2, 1200)
-        h.clock.t += 0.005
-        h.cmd.handle_ack(SERVO, S.RESULT_ACCEPTED)
-        h.cmd.handle_ack(SERVO, S.RESULT_DENIED)
-        self.assertEqual(h.cmd.servo(1).result, S.RESULT_ACCEPTED)
-        self.assertEqual(h.cmd.servo(2).result, S.RESULT_DENIED)
-        self.assertTrue(h.cmd.servo(2).unsupported)
-        self.assertIn("DENIED: the board has no servo 2", S.describe(h.cmd.servo(2))[0])
-
-    def test_ack_for_a_replaced_command_changes_nothing(self):
-        h = Harness()
-        h.cmd.command(1, 1100)
-        h.cmd.command(1, 1900)             # replaced before any ACK
-        h.clock.t += 0.005
-        h.cmd.handle_ack(SERVO, S.RESULT_ACCEPTED)    # answers the 1100 send
-        st = h.cmd.servo(1)
-        self.assertTrue(st.pending, "the 1900 command is still waiting")
-        self.assertEqual(h.cmd.stats.stale, 1)
-        h.cmd.handle_ack(SERVO, S.RESULT_ACCEPTED)    # answers the 1900 send
-        self.assertFalse(st.pending)
-        self.assertEqual(st.commanded_us, 1900)
-
     def test_lost_send_expires_so_the_retrys_ack_matches_the_retry(self):
         h = Harness(retry=0.5)
         h.cmd.command(1, 1500)             # this packet is "lost"
-        h.advance(0.55)                    # resend at 0.5 s; first send expired at 0.3 s
-        h.clock.t += 0.004
-        h.cmd.handle_ack(SERVO, S.RESULT_ACCEPTED)
+        h.advance(0.55)
+        h.ack(after=0.004)
         st = h.cmd.servo(1)
         self.assertFalse(st.pending)
-        self.assertLess(st.rtt_ms, 100, "RTT measured from the retry, not the lost send")
+        self.assertLess(st.rtt_ms, 100)
         self.assertIn("(send 2)", h.log[-1])
 
     def test_duplicate_ack_after_resolution_is_ignored(self):
         h = Harness(retry=0.5)
         h.cmd.command(1, 1500)
-        h.advance(0.51)                    # slow ACK: a resend went out too
-        h.cmd.handle_ack(SERVO, S.RESULT_ACCEPTED)
-        h.cmd.handle_ack(SERVO, S.RESULT_ACCEPTED)
+        h.ack()
+        h.ack()
         self.assertEqual(h.cmd.stats.matched, 1)
-        self.assertEqual(h.cmd.stats.stale + h.cmd.stats.unmatched, 1,
-                         "the second ACK is ignored (its send had already expired)")
-        self.assertFalse(h.cmd.servo(1).pending)
+        self.assertEqual(h.cmd.stats.unmatched, 1)
 
     def test_unmatched_and_other_command_acks(self):
         h = Harness()
@@ -233,20 +192,68 @@ class CommandTests(unittest.TestCase):
         self.assertEqual(len(h.sent), 3)
         self.assertTrue(h.cmd.servo(1).pending)
 
-    def test_range_and_servo_number_checks(self):
-        h = Harness()
-        for bad in ((0, 1500), (5, 1500), (1, 999), (1, 2001)):
-            with self.assertRaises(ValueError):
-                h.cmd.command(*bad)
-        self.assertEqual(h.sent, [])
 
-    def test_cancel_all_stops_retries(self):
+class SerializedTests(unittest.TestCase):
+    def test_other_servos_wait_their_turn(self):
+        h = Harness()
+        h.cmd.command(1, 1100)
+        h.cmd.command(2, 1200)
+        h.cmd.command(4, 1400)
+        self.assertEqual(h.sent, [(1, 1100, 0)])
+        self.assertEqual(h.cmd.queued, [2, 4])
+        text, level = S.describe(h.cmd.servo(2), active=h.cmd.active)
+        self.assertEqual(level, "pending")
+        self.assertIn("queued: waiting for servo 1's ACK", text)
+        h.ack()
+        self.assertEqual(h.sent[-1], (2, 1200, 0))
+        h.ack(S.RESULT_DENIED)
+        self.assertEqual(h.sent[-1], (4, 1400, 0))
+        h.ack()
+        self.assertEqual([h.cmd.servo(n).result for n in (1, 2, 4)],
+                         [S.RESULT_ACCEPTED, S.RESULT_DENIED, S.RESULT_ACCEPTED])
+        self.assertTrue(h.cmd.servo(2).unsupported)
+        self.assertIn("DENIED: the board refused servo 2", S.describe(h.cmd.servo(2))[0])
+
+    def test_an_ack_can_only_belong_to_the_packet_in_flight(self):
+        h = Harness()
+        for n in range(1, 5):
+            h.cmd.command(n, 1000 + 100 * n)
+        results = [S.RESULT_ACCEPTED, S.RESULT_FAILED, S.RESULT_ACCEPTED, S.RESULT_DENIED]
+        for r in results:
+            h.ack(r)
+        self.assertEqual([h.cmd.servo(n).result for n in range(1, 5)], results)
+        self.assertEqual([s for s, _, _ in h.sent], [1, 2, 3, 4])
+
+    def test_a_queued_servo_keeps_only_its_latest_value(self):
+        h = Harness()
+        h.cmd.command(1, 1100)
+        h.cmd.command(2, 1200)
+        h.cmd.command(2, 1250)
+        self.assertEqual(h.cmd.queued, [2])
+        h.ack()
+        self.assertEqual(h.sent[-1], (2, 1250, 0))
+        self.assertNotIn((2, 1200, 0), h.sent)
+
+    def test_queued_servo_goes_after_the_one_in_flight_gives_up(self):
+        h = Harness(retry=0.5)
+        h.cmd.command(1, 1500)
+        h.cmd.command(2, 1600)
+        h.advance(10.1)
+        self.assertTrue(h.cmd.servo(1).timed_out)
+        self.assertEqual(h.sent[-1], (2, 1600, 0))
+        self.assertEqual(h.cmd.servo(2).attempts, 1, "time spent queued doesn't count")
+
+    def test_cancel_all_forgets_the_queue(self):
         h = Harness()
         h.cmd.command(1, 1500)
+        h.cmd.command(2, 1500)
         h.cmd.cancel_all()
         h.advance(2)
         self.assertEqual(len(h.sent), 1)
+        self.assertEqual(h.cmd.queued, [])
         self.assertEqual(S.describe(h.cmd.servo(1))[0], "Commanded 1500 µs - stopped (not connected)")
+        h.cmd.command(2, 1700)
+        self.assertEqual(h.sent[-1], (2, 1700, 0), "works again after a cancel")
 
     def test_describe_texts(self):
         st = S.ServoState(1)
