@@ -27,4 +27,18 @@ inline void pack_sensors(const protocol::Sensors& s, mavlink_message_t& message)
     packet.logging = s.logging;
     mavlink_msg_daq_sensors_encode(1, 1, &message, &packet);
 }
+inline void pack_load_cell(const protocol::LoadCell& s, mavlink_message_t& message)
+{
+    mavlink_daq_load_cell_t packet{};
+    packet.sequence = s.sequence;
+    packet.time_boot_ms = s.time_boot_ms;
+    packet.sample_time_ms = s.sample_time_ms;
+    packet.raw = s.raw;
+    packet.input_uv = s.input_uv;
+    packet.force_mn = s.force_mn;
+    packet.error = s.error;
+    packet.flags = s.flags;
+    mavlink_msg_daq_load_cell_encode(1, 1, &message, &packet);
+}
+
 }

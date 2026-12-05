@@ -25,6 +25,9 @@ gse::daq::Client client;
 gse::daq::Control control;
 bool ready = false;
 protocol::Sensors latest_sensors{};
+protocol::LoadCell latest_load_cell{};
+bool load_cell_pending = false;
+int64_t load_cell_received_ms = 0;
 bool sensors_pending = false;
 int64_t sensors_received_ms = 0;
 
@@ -97,7 +100,11 @@ void receive_loop(void*, void*, void*)
             protocol::Message message{};
             const auto received = client.receive(byte, message, now_ms);
             using Received = gse::daq::Client::Received;
-            if (received == Received::Sensors) {
+            if (received == Received::LoadCell) {
+                latest_load_cell = client.load_cell();
+                load_cell_pending = true;
+                load_cell_received_ms = now_ms;
+            } else if (received == Received::Sensors) {
                 latest_sensors = client.sensors();
                 sensors_received_ms = now_ms;
                 sensors_pending = true;
@@ -153,6 +160,16 @@ void receive_loop(void*, void*, void*)
 } // namespace
 
 namespace gse::daq {
+
+bool take_load_cell(protocol::LoadCell& sample)
+{
+    k_mutex_lock(&client_mutex, K_FOREVER);
+    const bool available = load_cell_pending && k_uptime_get() - load_cell_received_ms <= 3000;
+    if (available) { sample = latest_load_cell; }
+    load_cell_pending = false;
+    k_mutex_unlock(&client_mutex);
+    return available;
+}
 
 bool take_sensors(protocol::Sensors& sensors)
 {

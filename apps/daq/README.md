@@ -387,3 +387,20 @@ to `system.log`. Deferred core and USB-shell log buffers are 4096 bytes each.
 - **Cache refers to another checkout:** run the pristine build command with `-d build`.
 - **Programmer is missing or the probe cannot connect:** check the OpenOCD installation, USB connection, target power, common ground, and SWD wiring.
 - **Flashing succeeds but LED5 does not blink:** reset the board, confirm `app.overlay` was included in the build output, and check the PB1/LED5 circuit.
+
+## ADS1256 load cell
+
+The LC103B load-cell input is implemented on ADS1256 differential AIN2/AIN3.
+SPI2 uses PB13 SCK, PB14 MISO and PB15 MOSI, with PB0 CS and PC5 DRDY.
+Copy [loadcell.ini](loadcell.ini) to the SD root to enable it; missing configuration
+leaves it disabled. Raw counts and input voltage appear on USB at 1 Hz, and
+100 SPS converter samples are recorded as `load_cell` CSV rows while logging.
+Five appended CSV columns contain raw count, µV, calibrated mN, flags and error.
+Force requires a zero/known-load calibration. A separate `LOAD1` UART frame
+is forwarded by GSE as MAVLink `DAQ_LOAD_CELL` (42006) at 1 Hz, including while
+logging is stopped. The ground app DAQ tab shows force, input mV, raw counts,
+health and sample age. Rebuild/flash both firmware targets and restart the rebuilt app.
+
+See [load-cell wiring, shared-bus requirements and calibration](../../doc/load-cell.md),
+including the ADXL345 shared-bus SDI gating requirement and the distinction
+between the module's power supply and its SPI logic levels.

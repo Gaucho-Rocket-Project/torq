@@ -14,7 +14,7 @@
 namespace storage {
 
 enum class LogLevel { Info, Warning, Error };
-enum class SampleType : uint8_t { Temperature, Pressure, Acceleration };
+enum class SampleType : uint8_t { Temperature, Pressure, Acceleration, LoadCell };
 
 struct SensorSample {
     SampleType type = SampleType::Temperature;
@@ -33,6 +33,11 @@ struct SensorSample {
     uint8_t pressure_valid_mask = 0;
     int16_t acceleration_raw[3]{};
     int32_t acceleration_mg[3]{};
+    int32_t load_cell_raw = 0;
+    int32_t load_cell_uv = 0;
+    int32_t load_cell_force_mn = 0;
+    int32_t load_cell_error = 0;
+    uint8_t load_cell_flags = 0; // bit 0 raw valid, bit 1 force calibrated, bit 2 saturated
     bool acceleration_valid = false;
     bool acceleration_fifo_overrun = false;
     // Vibration timeline: nominal time within a continuous segment, not wall time.

@@ -4,6 +4,7 @@
 #include <stddef.h>
 #include <stdint.h>
 struct spi_config;
+struct gpio_dt_spec;
 
 // Sole owner of SPI2 and the CD74HC154 address pins. All clients must use this
 // interface so selection, SPI mode changes, and DMA completion are serialized.
@@ -13,6 +14,11 @@ int initialize(const char** failure_stage = nullptr);
 int transfer(uint8_t address, const spi_config& config,
              uint8_t* tx, uint8_t* rx, size_t length,
              const char** failure_stage = nullptr);
+// Direct GPIO CS on the same SPI2 bus, with the decoder parked throughout.
+// Optional pause after command_bytes keeps CS asserted for ADC command/read timing.
+int transfer_external(const gpio_dt_spec& cs, const spi_config& config,
+                      uint8_t* tx, uint8_t* rx, size_t length,
+                      size_t command_bytes, uint32_t delay_us);
 }
 
 #endif

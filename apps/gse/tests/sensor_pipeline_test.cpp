@@ -71,5 +71,49 @@ int main()
     assert(!client.awaiting_reply());
     input.tc_enabled_mask = 0;
     assert(protocol::encode(input, frame, sizeof(frame)) == -EINVAL);
-    std::puts("UART-to-MAVLink sensor pipeline tests passed");
+    protocol::LoadCell load;
+    load.sequence = UINT32_MAX; load.time_boot_ms = 12345; load.sample_time_ms = 12340;
+    load.raw = -123456; load.input_uv = -73585; load.force_mn = -10000;
+    load.flags = protocol::LOAD_ENABLED | protocol::LOAD_RAW_VALID | protocol::LOAD_FORCE_VALID;
+    const int loadLength = protocol::encode(load, frame, sizeof(frame));
+    assert(loadLength == 69);
+    assert(protocol::encode(load, frame, loadLength) == -ENOSPC);
+    protocol::LoadCell readback;
+    assert(protocol::decode(frame, loadLength, readback));
+    assert(readback.raw == load.raw && readback.force_mn == load.force_mn);
+    frame[20] ^= 1;
+    assert(!protocol::decode(frame, loadLength, readback));
+    assert(readback.raw == load.raw);
+    assert(protocol::encode(load, frame, sizeof(frame)) == loadLength);
+    assert(!protocol::decode(frame, loadLength - 2, readback));
+    assert(client.prepare(protocol::Command::STOP_LOGGING, command, sizeof(command), id, 1000) > 0);
+    for (int i = 0; i < loadLength; ++i) {
+        const auto received = client.receive(frame[i], reply, 1100);
+        assert(received == (i == loadLength - 1 ? gse::daq::Client::Received::LoadCell : gse::daq::Client::Received::None));
+    }
+    assert(client.awaiting_reply());
+    gse::daq::pack_load_cell(client.load_cell(), message);
+    const int n = mavlink_msg_to_send_buffer(bytes, &message);
+    complete = 0;
+    for (int i = 0; i < n; ++i) {
+        if (mavlink_frame_char_buffer(&rx, &status, bytes[i], &parsed, &parsed_status) == MAVLINK_FRAMING_OK) { ++complete; }
+    }
+    assert(complete == 1 && parsed.msgid == 42006 && parsed.sysid == 1);
+    mavlink_daq_load_cell_t groundLoad{};
+    mavlink_msg_daq_load_cell_decode(&parsed, &groundLoad);
+    assert(groundLoad.sequence == load.sequence && groundLoad.time_boot_ms == load.time_boot_ms);
+    assert(groundLoad.sample_time_ms == load.sample_time_ms && groundLoad.raw == load.raw);
+    assert(groundLoad.input_uv == load.input_uv && groundLoad.force_mn == load.force_mn);
+    assert(groundLoad.flags == load.flags && groundLoad.error == 0);
+    load.flags |= protocol::LOAD_SATURATED;
+    assert(protocol::encode(load, frame, sizeof(frame)) == -EINVAL); // saturated force is never valid
+    load.flags = protocol::LOAD_RAW_VALID;
+    assert(!protocol::valid(load)); // disabled cannot be valid
+    load.flags = protocol::LOAD_ENABLED; load.error = -ETIMEDOUT;
+    assert(protocol::encode(load, frame, sizeof(frame)) == loadLength);
+    assert(protocol::decode(frame, loadLength, readback) && readback.error == -ETIMEDOUT);
+    load = {};
+    assert(protocol::encode(load, frame, sizeof(frame)) == loadLength);
+    assert(protocol::decode(frame, loadLength, readback) && readback.flags == 0);
+    std::puts("UART-to-MAVLink sensor and load-cell pipeline tests passed");
 }

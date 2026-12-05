@@ -31,16 +31,25 @@ void TelemetryTask::run(void* owner, void*, void*)
         memcpy(frame, heartbeat, sizeof(heartbeat) - 1);
         size_t length = sizeof(heartbeat) - 1;
         protocol::Sensors sensors;
-        int ret = sensor_logging::snapshot(sensors);
+        protocol::LoadCell load;
+        char load_frame[protocol::LOAD_CELL_FRAME_CAPACITY];
+        int load_length = 0;
+        int ret = sensor_logging::snapshot(sensors, &load);
         if (ret == 0) {
-            sensors.sequence = sequence++;
+            sensors.sequence = sequence;
+            load.sequence = sequence++;
+            load_length = protocol::encode(load, load_frame, sizeof(load_frame));
             ret = protocol::encode(sensors, frame + length, sizeof(frame) - length);
             if (ret > 0) { length += ret; }
         }
         if (ret < 0) { LOG_WRN("Sensor snapshot failed: %d", ret); }
-        // One queue entry contains both complete lines, copied before DMA starts.
+        if (load_length < 0) { LOG_WRN("Load-cell encoding failed: %d", load_length); }
+        // Separate bounded queue entries; each is copied before DMA starts.
         k_mutex_lock(&self.tx_mutex_, K_FOREVER);
         ret = self.uart_.write(reinterpret_cast<const uint8_t*>(frame), length);
+        if (ret == 0 && load_length > 0) {
+            ret = self.uart_.write(reinterpret_cast<const uint8_t*>(load_frame), load_length);
+        }
         k_mutex_unlock(&self.tx_mutex_);
         if (ret < 0) { LOG_WRN("Live telemetry could not be queued: %d", ret); }
         next_ms += 1000;

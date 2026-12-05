@@ -60,7 +60,7 @@ int main()
     assert(n > 0);
     auto header = columns(storage::CSV_HEADER);
     auto row = columns(std::string(output, n));
-    assert(row.size() == header.size() && row.size() == 37);
+    assert(row.size() == header.size() && row.size() == 42);
     assert(row[2] == "pressure" && row[3] == "1234567" && row[4] == "150");
     for (unsigned i = 5; i < 17; ++i) {
         assert(row[i].empty()); // No stale temperature duplicated into pressure rows.
@@ -98,7 +98,7 @@ int main()
     sample.acceleration_odr_hz = 800;
     n = storage::format_sensor_csv(sample, output, sizeof(output));
     row = columns(std::string(output, n));
-    assert(row.size() == 37 && row[2] == "acceleration");
+    assert(row.size() == 42 && row[2] == "acceleration");
     for (unsigned i = 5; i < 25; ++i) { assert(row[i].empty()); }
     assert(row[25] == "-256" && row[26] == "0" && row[27] == "256");
     assert(row[28] == "-1024" && row[29] == "0" && row[30] == "1024");

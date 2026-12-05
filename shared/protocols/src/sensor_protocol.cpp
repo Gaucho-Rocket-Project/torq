@@ -120,4 +120,52 @@ bool decode(const char* buffer, size_t length, Sensors& sensors)
     sensors = s;
     return true;
 }
+bool valid(const LoadCell& s) {
+    return !(s.flags & ~15) && s.raw >= -8388608 && s.raw <= 8388607 && s.error <= 0 &&
+        (!(s.flags & 7) || (s.flags & LOAD_ENABLED)) &&
+        (!(s.flags & LOAD_FORCE_VALID) || ((s.flags & LOAD_RAW_VALID) && !(s.flags & LOAD_SATURATED))) &&
+        (!(s.flags & LOAD_SATURATED) || (s.flags & LOAD_RAW_VALID)) &&
+        (!(s.flags & LOAD_RAW_VALID) || s.error == 0);
+}
+int encode(const LoadCell& s, char* buffer, size_t capacity) {
+    constexpr size_t n = 29, frame = 6 + 2 * (n + 2) + 1;
+    if (!buffer || !valid(s)) { return -EINVAL; }
+    if (capacity <= frame) { return -ENOSPC; }
+    uint8_t bytes[n + 2], *p = bytes;
+    put(p, s.sequence, 4); put(p, s.time_boot_ms, 4); put(p, s.sample_time_ms, 4);
+    put(p, static_cast<uint32_t>(s.raw), 4); put(p, static_cast<uint32_t>(s.input_uv), 4);
+    put(p, static_cast<uint32_t>(s.force_mn), 4); put(p, static_cast<uint32_t>(s.error), 4);
+    put(p, s.flags, 1); put(p, crc16(bytes, n), 2);
+    memcpy(buffer, "LOAD1,", 6);
+    constexpr char digits[] = "0123456789abcdef";
+    for (size_t i = 0; i < sizeof(bytes); ++i) {
+        buffer[6 + 2*i] = digits[bytes[i] >> 4]; buffer[7 + 2*i] = digits[bytes[i] & 15];
+    }
+    buffer[frame - 1] = '\n'; buffer[frame] = 0;
+    return frame;
+}
+bool decode(const char* buffer, size_t length, LoadCell& output) {
+    constexpr size_t n = 29;
+    if (!buffer) { return false; }
+    if (length && buffer[length-1] == '\n') {
+        --length; if (length && buffer[length-1] == '\r') { --length; }
+    }
+    if (length != 6 + 2*(n+2) || memcmp(buffer, "LOAD1,", 6)) { return false; }
+    uint8_t bytes[n+2];
+    for (size_t i = 0; i < sizeof(bytes); ++i) {
+        const int hi = hex(buffer[6+2*i]), lo = hex(buffer[7+2*i]);
+        if (hi < 0 || lo < 0) { return false; }
+        bytes[i] = (hi << 4) | lo;
+    }
+    if (crc16(bytes, n) != (bytes[n] | (bytes[n+1] << 8))) { return false; }
+    const uint8_t* p = bytes;
+    LoadCell s;
+    s.sequence = get(p,4); s.time_boot_ms = get(p,4); s.sample_time_ms = get(p,4);
+    s.raw = static_cast<int32_t>(get(p,4)); s.input_uv = static_cast<int32_t>(get(p,4));
+    s.force_mn = static_cast<int32_t>(get(p,4)); s.error = static_cast<int32_t>(get(p,4));
+    s.flags = get(p,1);
+    if (!valid(s)) { return false; }
+    output = s;
+    return true;
+}
 } // namespace protocol

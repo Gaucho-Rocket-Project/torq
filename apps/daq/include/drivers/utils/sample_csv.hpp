@@ -13,7 +13,7 @@ inline constexpr char CSV_HEADER[] =
     "tc3_cj_mc,tc3_mc,tc3_fault,tc4_cj_mc,tc4_mc,tc4_fault,"
     "p1_raw,p2_raw,p3_raw,p4_raw,p1_ua,p2_ua,p3_ua,p4_ua,"
     "accel_x_raw,accel_y_raw,accel_z_raw,accel_x_mg,accel_y_mg,accel_z_mg,accel_fifo_overrun,"
-    "accel_run,accel_sequence,accel_segment,accel_nominal_us,accel_odr_hz\r\n";
+    "accel_run,accel_sequence,accel_segment,accel_nominal_us,accel_odr_hz,load_raw,load_uv,load_force_mn,load_flags,load_error\r\n";
 inline constexpr size_t CSV_LINE_SIZE = 384;
 
 inline int format_sensor_csv(const SensorSample& sample, char* output, size_t capacity)
@@ -42,6 +42,7 @@ inline int format_sensor_csv(const SensorSample& sample, char* output, size_t ca
     };
     append("%s,%lld,%s,%llu,%u", sample.timestamp_utc,
            static_cast<long long>(sample.uptime_ms),
+           sample.type == SampleType::LoadCell ? "load_cell" :
            sample.type == SampleType::Pressure ? "pressure" :
            sample.type == SampleType::Acceleration ? "acceleration" : "temperature",
            static_cast<unsigned long long>(sample.uptime_us),
@@ -78,6 +79,11 @@ inline int format_sensor_csv(const SensorSample& sample, char* output, size_t ca
     } else {
         append("%s", ",,,,,");
     }
+    cell(sample.load_cell_raw, sample.load_cell_flags & 1);
+    cell(sample.load_cell_uv, sample.load_cell_flags & 1);
+    cell(sample.load_cell_force_mn, sample.load_cell_flags & 2);
+    cell(sample.load_cell_flags, sample.type == SampleType::LoadCell);
+    cell(sample.load_cell_error, sample.type == SampleType::LoadCell);
     append("%s", "\r\n");
     return error ? error : static_cast<int>(used);
 }

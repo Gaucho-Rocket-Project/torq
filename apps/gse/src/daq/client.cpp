@@ -79,6 +79,11 @@ Client::Received Client::receive(uint8_t byte, protocol::Message& message, int64
         last_heartbeat_ms_ = now_ms;
         return Received::Heartbeat;
     }
+    protocol::LoadCell load;
+    if (protocol::decode(frame_, length, load)) {
+        load_cell_ = load;
+        return Received::LoadCell;
+    }
     protocol::Sensors sensors;
     if (protocol::decode(frame_, length, sensors)) {
         sensors_ = sensors;

@@ -295,6 +295,16 @@ void MavlinkService::run() {
             sensor_send_failed = !sent;
         }
 
+        protocol::LoadCell load;
+        if (gse::daq::take_load_cell(load)) {
+            mavlink_message_t message{};
+            gse::daq::pack_load_cell(load, message);
+            const bool sent = sendMessage(message);
+            static bool load_send_failed = false;
+            if (!sent && !load_send_failed) { LOG_WRN("DAQ load-cell forwarding failed"); }
+            load_send_failed = !sent;
+        }
+
         const int count = transport->receive(
             rx_buffer,
             sizeof(rx_buffer),

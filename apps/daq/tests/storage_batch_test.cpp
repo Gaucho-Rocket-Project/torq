@@ -114,7 +114,7 @@ int main()
     sample.type = storage::SampleType::Pressure;
     sample.pressure_valid_mask = 15;
     sample.pressure_raw[0] = 1234;
-    assert(sd.log_startup() == 0);
+    assert(sd.log(storage::LogLevel::Info, "DAQ firmware started") == 0);
     const unsigned before_enqueue = fs_calls;
     for (unsigned i = 0; i < 768; ++i) {
         sample.uptime_us = i * 1000;

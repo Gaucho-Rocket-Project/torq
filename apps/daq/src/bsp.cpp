@@ -40,6 +40,17 @@ const spi_config accelerometer_spi_config = [] {
     config.peripheral = 0;
     return config;
 }();
+// ADS1256 uses mode 1; spi_decoder parks every decoder output before changing modes.
+const spi_config load_cell_spi_config = [] {
+    spi_config config{};
+    config.frequency = 500000;
+    config.operation = SPI_OP_MODE_CONTROLLER | SPI_WORD_SET(8) | SPI_TRANSFER_MSB |
+                       SPI_MODE_CPHA | SPI_HOLD_ON_CS | SPI_LOCK_ON;
+    config.peripheral = 0;
+    return config;
+}();
+const gpio_dt_spec load_cell_cs = {DEVICE_DT_GET(DT_NODELABEL(gpiob)), 0, GPIO_ACTIVE_LOW};
+const gpio_dt_spec load_cell_drdy = {DEVICE_DT_GET(DT_NODELABEL(gpioc)), 5, GPIO_ACTIVE_LOW};
 const uint8_t thermocouple_decoder_addresses[4] = {0, 1, 2, 3};
 const uint8_t accelerometer_decoder_address = 13;
 

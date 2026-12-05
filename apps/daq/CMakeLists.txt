@@ -27,6 +27,7 @@ target_sources(app PRIVATE
     # Application
     src/app/fsm.cpp
     src/app/config.cpp
+    src/app/loadcell_config.cpp
     src/app/status_indicator.cpp
     src/app/system_log.cpp
 
@@ -38,6 +39,8 @@ target_sources(app PRIVATE
     src/drivers/adxl345.cpp
     src/drivers/thermocouples.cpp
     src/drivers/pressure.cpp
+    src/drivers/ads1256.cpp
+    src/drivers/load_cell_conversion.cpp
 
     # States
     src/app/state/idle.cpp

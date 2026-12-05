@@ -3,6 +3,9 @@
 #include "drivers/thermocouples.hpp"
 #include "drivers/pressure.hpp"
 #include "drivers/adxl345.hpp"
+#include "drivers/ads1256.hpp"
+#include <zephyr/logging/log.h>
+LOG_MODULE_REGISTER(load_cell, LOG_LEVEL_INF);
 #include "drivers/sd.hpp"
 #include "drivers/rtc.hpp"
 
@@ -39,7 +42,7 @@ atomic_t mode = Stopped;
 
 K_MUTEX_DEFINE(control_mutex);
 k_spinlock sample_lock{};
-storage::SensorSample latest_temperature{}, latest_pressure{}, latest_acceleration{};
+storage::SensorSample latest_temperature{}, latest_pressure{}, latest_acceleration{}, latest_load_cell{};
 
 void cache_sample(const storage::SensorSample& sample)
 {
@@ -48,6 +51,7 @@ void cache_sample(const storage::SensorSample& sample)
     case storage::SampleType::Temperature: latest_temperature = sample; break;
     case storage::SampleType::Pressure: latest_pressure = sample; break;
     case storage::SampleType::Acceleration: latest_acceleration = sample; break;
+    case storage::SampleType::LoadCell: latest_load_cell = sample; break;
     }
     k_spin_unlock(&sample_lock, key);
 }
@@ -63,12 +67,15 @@ K_TIMER_DEFINE(accelerometer_timer, nullptr, nullptr);
 K_SEM_DEFINE(temperature_start, 0, 1);
 K_SEM_DEFINE(pressure_start, 0, 1);
 K_SEM_DEFINE(accelerometer_start, 0, 1);
-K_SEM_DEFINE(workers_stopped, 0, 3);
+K_SEM_DEFINE(workers_stopped, 0, 4);
+K_SEM_DEFINE(load_cell_start, 0, 1);
 
 K_THREAD_STACK_DEFINE(temperature_stack, THREAD_STACK_SIZE);
 K_THREAD_STACK_DEFINE(pressure_stack, THREAD_STACK_SIZE);
 K_THREAD_STACK_DEFINE(accelerometer_stack, THREAD_STACK_SIZE);
 
+K_THREAD_STACK_DEFINE(load_cell_stack, THREAD_STACK_SIZE);
+k_thread load_cell_thread;
 k_thread temperature_thread;
 k_thread pressure_thread;
 k_thread accelerometer_thread;
@@ -76,6 +83,7 @@ k_thread accelerometer_thread;
 Thermocouples* tc_driver = nullptr;
 PressureTransducers* pressure_driver = nullptr;
 ADXL345* accelerometer_driver = nullptr;
+ADS1256* load_cell_driver = nullptr;
 
 void timestamp_sample(storage::SensorSample& sample)
 {
@@ -136,6 +144,46 @@ void acquire_pressure(storage::SensorSample& sample)
         }
         sample.pressure_raw[ch] = readings[ch].raw;
         sample.pressure_ua[ch] = readings[ch].current_ua;
+    }
+}
+
+int acquire_load_cell(storage::SensorSample& sample) {
+    ADS1256::Reading reading;
+    const int ret = load_cell_driver->read(reading);
+    sample.load_cell_raw = reading.raw;
+    sample.load_cell_uv = reading.input_uv;
+    sample.load_cell_force_mn = reading.force_mn;
+    sample.load_cell_flags = (reading.valid ? 1 : 0) | (reading.force_valid ? 2 : 0) | (reading.saturated ? 4 : 0);
+    sample.load_cell_error = ret;
+    return ret;
+}
+
+void load_cell_sampling_thread(void*, void*, void*) {
+    while (true) {
+        k_sem_take(&load_cell_start, K_FOREVER);
+        int64_t last_data_ms = k_uptime_get();
+        int64_t last_error_ms = last_data_ms - 1000;
+        while (atomic_get(&mode) == Running) {
+            storage::SensorSample sample{};
+            sample.type = storage::SampleType::LoadCell;
+            timestamp_sample(sample);
+            const auto cycles = k_cycle_get_32();
+            int ret = acquire_load_cell(sample);
+            const auto now = k_uptime_get();
+            if (ret == -EAGAIN && now - last_data_ms >= 1000) {
+                ret = sample.load_cell_error = -ETIMEDOUT;
+            }
+            if (ret == 0 || (ret != -EAGAIN && now - last_error_ms >= 1000)) {
+                sample.acquisition_us = k_cyc_to_us_floor64(k_cycle_get_32() - cycles);
+                cache_sample(sample);
+                (void)storage::SDCard::instance().enqueue(sample);
+                if (ret == 0) { last_data_ms = now; }
+                else { last_error_ms = now; }
+            }
+            // Poll DRDY at 1 kHz for the 100 SPS converter; no repeated stale rows.
+            k_sleep(K_MSEC(1));
+        }
+        k_sem_give(&workers_stopped);
     }
 }
 
@@ -277,7 +325,8 @@ namespace sensor_logging {
 int initialize(
     Thermocouples& thermocouples,
     PressureTransducers& pressure,
-    ADXL345& accelerometer
+    ADXL345& accelerometer,
+    ADS1256* load_cell
 )
 {
     k_mutex_lock(&control_mutex, K_FOREVER);
@@ -290,6 +339,12 @@ int initialize(
     tc_driver = &thermocouples;
     pressure_driver = &pressure;
     accelerometer_driver = &accelerometer;
+    load_cell_driver = load_cell;
+    if (load_cell_driver && load_cell_driver->ready()) {
+        k_thread_create(&load_cell_thread, load_cell_stack, K_THREAD_STACK_SIZEOF(load_cell_stack),
+                        load_cell_sampling_thread, nullptr, nullptr, nullptr, 4, 0, K_NO_WAIT);
+        k_thread_name_set(&load_cell_thread, "load_cell");
+    }
 
     k_thread_create(
         &temperature_thread,
@@ -373,13 +428,15 @@ int start()
         latest_temperature = {};
         latest_pressure = {};
         latest_acceleration = {};
+        latest_load_cell = {};
         k_spin_unlock(&sample_lock, key);
     }
     ++acceleration_run;
 
     k_sem_reset(&workers_stopped);
 
-    workers_pending = accelerometer_started ? 3 : 2;
+    const bool load_cell_started = load_cell_driver && load_cell_driver->ready();
+    workers_pending = (accelerometer_started ? 3 : 2) + (load_cell_started ? 1 : 0);
 
     atomic_set(&mode, Running);
 
@@ -406,6 +463,7 @@ int start()
         k_sem_give(&accelerometer_start);
     }
 
+    if (load_cell_started) { k_sem_give(&load_cell_start); }
     k_sem_give(&temperature_start);
     k_sem_give(&pressure_start);
 
@@ -449,7 +507,7 @@ int stop()
     return 0;
 }
 
-int snapshot(protocol::Sensors& output)
+int snapshot(protocol::Sensors& output, protocol::LoadCell* load_output)
 {
     // Serialize idle sensor reads with start/stop. Running workers remain the
     // sole owners of sensor IO; snapshotting never drains their FIFO or SD queue.
@@ -491,6 +549,29 @@ int snapshot(protocol::Sensors& output)
         }
         cache_sample(sample);
     }
+    if (atomic_get(&mode) == Stopped && load_cell_driver && load_cell_driver->ready()) {
+        storage::SensorSample sample{};
+        sample.type = storage::SampleType::LoadCell;
+        timestamp_sample(sample);
+        if (acquire_load_cell(sample) != -EAGAIN) { cache_sample(sample); }
+    }
+    storage::SensorSample load_cell;
+    {
+        const auto key = k_spin_lock(&sample_lock);
+        load_cell = latest_load_cell;
+        k_spin_unlock(&sample_lock, key);
+    }
+    if (load_cell_driver && load_cell_driver->ready()) {
+        if ((load_cell.load_cell_flags & 1) && k_uptime_get() - load_cell.uptime_ms <= 1000) {
+            if (load_cell.load_cell_flags & 2) {
+                LOG_INF("Load cell: raw=%d, input=%d uV, force=%d mN", load_cell.load_cell_raw,
+                        load_cell.load_cell_uv, load_cell.load_cell_force_mn);
+            } else {
+                LOG_INF("Load cell: raw=%d, input=%d uV, force=unavailable, saturated=%u",
+                        load_cell.load_cell_raw, load_cell.load_cell_uv, (load_cell.load_cell_flags >> 2) & 1);
+            }
+        } else { LOG_WRN("Load cell unavailable/stale: error=%d", load_cell.load_cell_error); }
+    }
     storage::SensorSample temperature, pressure, acceleration;
     {
         const auto key = k_spin_lock(&sample_lock);
@@ -525,6 +606,20 @@ int snapshot(protocol::Sensors& output)
     if (static_cast<uint32_t>(s.time_boot_ms - s.acceleration_time_ms) <= 3000) {
         s.acceleration_flags = (acceleration.acceleration_valid ? 1 : 0) |
                               (acceleration.acceleration_fifo_overrun ? 2 : 0);
+    }
+    if (load_output) {
+        protocol::LoadCell load;
+        load.time_boot_ms = s.time_boot_ms;
+        if (load_cell_driver && load_cell_driver->ready()) {
+            load.sample_time_ms = static_cast<uint32_t>(load_cell.uptime_ms);
+            load.raw = load_cell.load_cell_raw; load.input_uv = load_cell.load_cell_uv;
+            load.force_mn = load_cell.load_cell_force_mn; load.error = load_cell.load_cell_error;
+            load.flags = protocol::LOAD_ENABLED | load_cell.load_cell_flags;
+            if (static_cast<uint32_t>(load.time_boot_ms - load.sample_time_ms) > 3000) {
+                load.flags = protocol::LOAD_ENABLED; load.error = -ETIMEDOUT;
+            }
+        }
+        *load_output = load;
     }
     output = s;
     k_mutex_unlock(&control_mutex);

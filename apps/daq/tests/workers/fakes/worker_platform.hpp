@@ -16,6 +16,8 @@ using Micros = std::chrono::microseconds;
 constexpr int K_FOREVER = -1, K_NO_WAIT = 0;
 #define CONFIG_SYS_CLOCK_TICKS_PER_SEC 10000
 #define K_USEC(n) (n)
+#define K_MSEC(n) ((n)*1000)
+inline void k_sleep(int us) { std::this_thread::sleep_for(Micros(us)); }
 #define K_SECONDS(n) ((n) * 1000000)
 struct k_mutex { std::mutex value; };
 #define K_MUTEX_DEFINE(name) k_mutex name
@@ -81,6 +83,7 @@ inline uint32_t k_timer_status_sync(k_timer* t) {
 inline uint64_t k_uptime_ticks() {
     return std::chrono::duration_cast<Micros>(Clock::now().time_since_epoch()).count();
 }
+inline int64_t k_uptime_get() { return k_uptime_ticks() / 1000; }
 inline uint64_t k_ticks_to_us_floor64(uint64_t t) { return t; }
 inline uint32_t k_cycle_get_32() { return static_cast<uint32_t>(k_uptime_ticks()); }
 inline uint64_t k_cyc_to_us_floor64(uint64_t c) { return c; }
@@ -141,7 +144,7 @@ struct Timestamp { char utc[21] = "UNSET"; };
 inline Timestamp now() { return {}; }
 }
 namespace storage {
-enum class SampleType { Temperature, Pressure, Acceleration };
+enum class SampleType { Temperature, Pressure, Acceleration, LoadCell };
 struct SensorSample {
     SampleType type = SampleType::Temperature;
     uint64_t uptime_us = 0;
@@ -154,6 +157,8 @@ struct SensorSample {
     uint8_t fault_valid_mask = 0, pressure_valid_mask = 0;
     int16_t acceleration_raw[3]{};
     int32_t acceleration_mg[3]{};
+    int32_t load_cell_raw = 0, load_cell_uv = 0, load_cell_force_mn = 0, load_cell_error = 0;
+    uint8_t load_cell_flags = 0;
     bool acceleration_valid = false, acceleration_fifo_overrun = false;
     uint32_t acceleration_run = 0, acceleration_segment = 0, acceleration_odr_hz = 0;
     uint64_t acceleration_sequence = 0, acceleration_nominal_us = 0;

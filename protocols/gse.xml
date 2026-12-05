@@ -109,5 +109,16 @@
             <field type="uint8_t" name="state" enum="RELAY_OUTPUT_STATE">Commanded GPIO state.</field>
             <field type="uint8_t" name="result" enum="MAV_RESULT">Last command result, or FAILED if timer GPIO shutoff failed.</field>
         </message>
+        <message id="42006" name="DAQ_LOAD_CELL">
+            <description>Latest DAQ load-cell sample at 1 Hz, including while SD logging is stopped. Invalid fields must not be interpreted as measurements.</description>
+            <field type="uint32_t" name="sequence">Snapshot counter shared with DAQ_SENSORS.</field>
+            <field type="uint32_t" name="time_boot_ms" units="ms">DAQ snapshot uptime.</field>
+            <field type="uint32_t" name="sample_time_ms" units="ms">DAQ sample uptime.</field>
+            <field type="int32_t" name="raw">Signed 24-bit ADS1256 counts.</field>
+            <field type="int32_t" name="input_uv">Differential ADC input in microvolts.</field>
+            <field type="int32_t" name="force_mn">Calibrated force in millinewtons; valid only with flags bit 1.</field>
+            <field type="int32_t" name="error">Zero or negative DAQ errno.</field>
+            <field type="uint8_t" name="flags">Bit 0 raw/input valid; bit 1 force valid; bit 2 saturated; bit 3 enabled.</field>
+        </message>
     </messages>
 </mavlink>

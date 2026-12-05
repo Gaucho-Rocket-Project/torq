@@ -1,5 +1,8 @@
 #include "app/fsm.hpp"
 #include "app/config.hpp"
+#include "app/loadcell_config.hpp"
+#include "drivers/ads1256.hpp"
+#include <zephyr/drivers/gpio.h>
 #include "app/system_log.hpp"
 #include "app/sensor_logging.hpp"
 #include "bsp.hpp"
@@ -8,6 +11,39 @@
 #include "drivers/thermocouples.hpp"
 #include "drivers/pressure.hpp"
 #include "drivers/adxl345.hpp"
+
+namespace {
+ADS1256 load_cell_driver;
+int initialize_load_cell(storage::SDCard& sd, bool mounted) {
+    if (!gpio_is_ready_dt(&bsp::load_cell_cs)) { return -ENODEV; }
+    const int pin_ret = gpio_pin_configure_dt(&bsp::load_cell_cs, GPIO_OUTPUT_INACTIVE);
+    if (pin_ret < 0) { return pin_ret; }
+    LoadCellConfig config;
+    static char text[2048];
+    size_t size = 0;
+    int ret = mounted ? sd.read_file("/SD:/loadcell.ini", text, sizeof(text), size) : -ENOENT;
+    if (ret == -ENOENT) {
+        SYS_LOG_INF("loadcell.ini absent; ADS1256 disabled");
+        return 0;
+    }
+    if (ret < 0) { return ret; }
+    LoadCellConfigError error;
+    ret = parse_loadcell_config(text, size, config, error);
+    if (ret < 0) {
+        SYS_LOG_ERR("loadcell.ini line %u: %s", static_cast<unsigned>(error.line), error.message);
+        return ret;
+    }
+    ret = load_cell_driver.init(config, bsp::load_cell_cs, bsp::load_cell_drdy, bsp::load_cell_spi_config);
+    if (ret < 0) {
+        SYS_LOG_ERR("ADS1256 initialization failed (%d): %s", ret, load_cell_driver.failure_stage());
+    } else if (config.enabled) {
+        SYS_LOG_INF("ADS1256 ready: AIN%u-AIN%u, gain %u, 100 SPS, CS PB0, DRDY PC5",
+                    config.positive_input, config.negative_input, config.gain);
+        SYS_LOG_INF("Load cell force calibration: %s", config.calibration_counts ? "configured" : "not configured (raw/uV only)");
+    } else { SYS_LOG_INF("ADS1256 disabled by loadcell.ini"); }
+    return ret;
+}
+}
 
 int initialize_pressure(PressureTransducers& pressure) {
     const int pressure_ret = pressure.init();
@@ -101,6 +137,13 @@ void FSM::idle_entry(void* obj)
         return;
     }
 
+    // Initialize direct CS before other SPI sensors start issuing transactions.
+    const int load_ret = initialize_load_cell(sd, present == 1);
+    if (load_ret < 0) {
+        app.last_error_ = load_ret;
+        return;
+    }
+
     if (config_ret == 0) {
         for (size_t ch = 0; ch < Thermocouples::CHANNEL_COUNT; ++ch) {
             SYS_LOG_INF(
@@ -176,7 +219,8 @@ void FSM::idle_entry(void* obj)
     const int ret = sensor_logging::initialize(
         app.thermocouples_,
         app.pressure_,
-        app.accelerometer_
+        app.accelerometer_,
+        &load_cell_driver
     );
 
     if (ret < 0) {

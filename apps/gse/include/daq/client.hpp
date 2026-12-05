@@ -8,7 +8,7 @@ namespace gse::daq {
 // UART-independent framing and request tracking. Caller serializes access.
 class Client {
 public:
-    enum class Received { None, Heartbeat, Invalid, Reply, Unmatched, Status, Sensors };
+    enum class Received { None, Heartbeat, Invalid, Reply, Unmatched, Status, Sensors, LoadCell };
     explicit Client(uint32_t first_id = 1) : next_id_(first_id) {}
 
     // Returns the encoded length, or negative errno. Retries retain the ID.
@@ -16,6 +16,7 @@ public:
                 uint32_t& id, int64_t now_ms);
     Received receive(uint8_t byte, protocol::Message& message, int64_t now_ms = 0);
     void invalidate();
+    const protocol::LoadCell& load_cell() const { return load_cell_; }
     const protocol::Sensors& sensors() const { return sensors_; }
     const protocol::Status& status() const { return status_; }
     int64_t heartbeat_age(int64_t now_ms) const {
@@ -34,6 +35,7 @@ private:
     int64_t last_heartbeat_ms_ = -1;
     protocol::Status status_{};
     protocol::Sensors sensors_{};
+    protocol::LoadCell load_cell_{};
     protocol::Message request_{};
     bool pending_ = false;
     bool timeout_reported_ = false;

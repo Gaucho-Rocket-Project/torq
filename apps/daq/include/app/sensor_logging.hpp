@@ -7,6 +7,7 @@
 class Thermocouples;
 class PressureTransducers;
 class ADXL345;
+class ADS1256;
 
 namespace sensor_logging {
 
@@ -27,7 +28,8 @@ inline constexpr uint32_t ACCELEROMETER_POLL_US = 1000;
 int initialize(
     Thermocouples& thermocouples,
     PressureTransducers& pressure,
-    ADXL345& accelerometer
+    ADXL345& accelerometer,
+    ADS1256* load_cell = nullptr
 );
 
 int start();
@@ -35,7 +37,7 @@ int start();
 int stop();
 bool active();
 // Live snapshot: reads at 1 Hz when stopped, uses worker caches while recording.
-int snapshot(protocol::Sensors& sensors);
+int snapshot(protocol::Sensors& sensors, protocol::LoadCell* load_cell = nullptr);
 
 } // sensor_logging
 

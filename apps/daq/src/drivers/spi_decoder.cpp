@@ -38,6 +38,7 @@ int select(uint8_t address)
     return ret;
 }
 
+
 bool supported_address(uint8_t address)
 {
     // The parking paths are designed for the five populated board outputs.
@@ -170,6 +171,49 @@ int spi_decoder::transfer(
         *failure_stage = ret < 0 ? stage : nullptr;
     }
 
+    k_mutex_unlock(&bus_mutex);
+    return ret;
+}
+
+int spi_decoder::transfer_external(const gpio_dt_spec& cs, const spi_config& config,
+                                  uint8_t* tx, uint8_t* rx, size_t length,
+                                  size_t command_bytes, uint32_t delay_us)
+{
+    constexpr uint32_t required = SPI_HOLD_ON_CS | SPI_LOCK_ON;
+    if (!tx || !rx || !length || command_bytes >= length || delay_us > 100 ||
+        (config.operation & required) != required) {
+        return -EINVAL;
+    }
+    k_mutex_lock(&bus_mutex, K_FOREVER);
+    int ret = initialized ? deselect() : -ENODEV;
+    bool attempted = false;
+    if (ret == 0) { ret = gpio_pin_set_dt(&cs, 0); }
+    if (ret == 0) {
+        uint8_t tx_idle = 0, rx_idle = 0;
+        attempted = true;
+        ret = exchange(config, &tx_idle, &rx_idle, 1);
+    }
+    if (ret == 0) { ret = gpio_pin_set_dt(&cs, 1); }
+    if (ret == 0) {
+        k_busy_wait(1);
+        if (command_bytes) {
+            ret = exchange(config, tx, rx, command_bytes);
+            if (ret == 0) {
+                k_busy_wait(delay_us);
+                ret = exchange(config, tx + command_bytes, rx + command_bytes, length - command_bytes);
+            }
+        } else {
+            ret = exchange(config, tx, rx, length);
+        }
+    }
+    // t10/t11 margin at 7.68 MHz, including command-only transfers.
+    k_busy_wait(2);
+    const int off_ret = gpio_pin_set_dt(&cs, 0);
+    if (ret == 0) { ret = off_ret; }
+    if (attempted) {
+        const int release_ret = spi_release(bsp::sensor_spi, &config);
+        if (ret == 0) { ret = release_ret; }
+    }
     k_mutex_unlock(&bus_mutex);
     return ret;
 }
