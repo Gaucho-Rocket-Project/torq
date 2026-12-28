@@ -32,7 +32,31 @@ public:
     virtual int open() = 0;
     virtual void close() = 0;
 
+    /**
+     * @brief Result of the most recent peer reachability probe.
+     *
+     * Represents the observed responsiveness of a remote
+     * diagnostic endpoint, independently of local transport
+     * initialization.
+     *
+     * @note Reachability is a diagnostic observation and does
+     *       not guarantee continued connectivity.
+     */
+    enum class Reachability : uint8_t {
+        Unknown,   ///< No diagnostic result is available.
+        Reachable, ///< A matching diagnostic response was received.
+        TimedOut,  ///< No matching response arrived before the deadline.
+        Error,      ///< A socket or communication error occurred.
+        Unreachable
+    };
+
     virtual bool ready() const = 0;
+
+    // Last observed diagnostic result.
+    virtual Reachability reachability() const;
+
+    // Explicit diagnostic operation with configurable timeout.
+    virtual int probe(int timeout_ms = 500);
 
     /**
      * @brief Transmits a packet over the active transport.

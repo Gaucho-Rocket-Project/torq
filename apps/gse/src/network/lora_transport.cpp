@@ -13,6 +13,10 @@ int LoRaTransport::open() {
 void LoRaTransport::close() {
 }
 
+int LoRaTransport::probe(int timeout_ms) {
+    return -EIO;
+}
+
 int LoRaTransport::send(const uint8_t*, size_t) {
     return -ENODEV;
 }

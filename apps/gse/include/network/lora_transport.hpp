@@ -20,6 +20,12 @@ public:
         return false;
     }
 
+    Reachability reachability() const override {
+        return Reachability::Unreachable;
+    }
+
+    int probe(int timeout_ms = 500) override;
+
     int send(const uint8_t* data, size_t length) override;
     int receive(uint8_t* data, size_t capacity, int timeout_ms) override;
 };

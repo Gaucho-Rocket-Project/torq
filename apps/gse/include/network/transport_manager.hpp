@@ -29,14 +29,32 @@ public:
     /**
      * @brief Initializes and selects a communication transport.
      *
-     * Attempts to initialize both Ethernet and LoRa.
-     * Selects Ethernet if available, otherwise selects LoRa.
+     * Attempts to initialize both Ethernet and LoRa, then
+     * selects a locally available transport according to
+     * the configured transport preference.
      *
-     * @retval 0 At least one transport is available.
-     * @return Negative error code if no transport is available. (ENODEV)
+     * Optionally performs an Ethernet peer reachability
+     * diagnostic during initialization.
+     *
+     * @param ethernet_probe_timeout_ms Maximum response wait
+     *        time in milliseconds for the Ethernet diagnostic.
+     *        A value of zero disables the diagnostic.
+     *
+     * @retval 0 A transport was selected.
+     * @retval -EINVAL The diagnostic timeout is negative.
+     * @return Negative error code if no transport is available.
+     *
+     * @note A successful initialization does not guarantee
+     *       ground station connectivity.
+     *
+     * @note When enabled, the Ethernet diagnostic must succeed
+     *       for Ethernet to be selected. Otherwise LoRa is tried.
+     *
+     * @warning Enabling the diagnostic may block the calling
+     *          thread while waiting for a response.
      */
-    int initialize();
-
+    int initialize(int ethernet_probe_timeout_ms = 0);
+    
     /**
      * @brief Gets the currently selected transport.
      *

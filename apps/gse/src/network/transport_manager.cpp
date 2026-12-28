@@ -1,16 +1,35 @@
 #include "network/transport_manager.hpp"
+#include <zephyr/logging/log.h>
+
 
 #include <errno.h>
 
+LOG_MODULE_REGISTER(tm, LOG_LEVEL_INF);
+
 namespace gse::network {
 
-int TransportManager::initialize() {
-    const int eth_result = ethernet_.open();
+int TransportManager::initialize(int ethernet_probe_timeout_ms) {
+    if (ethernet_probe_timeout_ms < 0) {
+        return -EINVAL;
+    }
+
+    active_ = nullptr;
+    int eth_result = ethernet_.open();
     const int lora_result = lora_.open();
 
-    active_ = ethernet_.ready()
+    if (eth_result == 0 && ethernet_probe_timeout_ms > 0) {
+        LOG_INF("Attempting Ethernet PING");
+        eth_result = ethernet_.probe(ethernet_probe_timeout_ms);
+        if (eth_result != 0) {
+            LOG_WRN("Ethernet probe failed: %d", eth_result);
+        } else {
+            LOG_INF("Ethernet PONG received");
+        }
+    }
+
+    active_ = eth_result == 0 && ethernet_.ready()
         ? static_cast<Transport*>(&ethernet_)
-        : lora_.ready() 
+        : lora_result == 0 && lora_.ready()
             ? static_cast<Transport*>(&lora_) : nullptr;
 
     if (active_) {
