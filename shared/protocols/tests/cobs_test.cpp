@@ -1,4 +1,5 @@
 #include "cobs.hpp"
+#include "util.hpp"
 
 #include <cstdio>
 #include <cstdlib>
@@ -8,17 +9,11 @@
 #include <array>
 
 namespace cobs = protocol::cobs;
+using testing::run_test;
 
-// Unlike assert(), CHECK remains enabled in Release builds.
-#define CHECK(condition)                                       \
-    do {                                                       \
-        if (!(condition)) {                                    \
-            fprintf(stderr,                                    \
-                    "[ FAIL ] %s:%d: %s\n",                    \
-                    __FILE__, __LINE__, #condition);           \
-            std::abort();                                      \
-        }                                                      \
-    } while (false)
+// ============================================================
+// Test helpers
+// ============================================================
 
 static void check_encoding(
     const uint8_t* input,
@@ -441,15 +436,6 @@ static void test_null_decode_output()
         nullptr,
         32
     ) == -EINVAL);
-}
-
-static void run_test(const char* name, void (*test)())
-{
-    printf("[ RUN  ] %s\n", name);
-
-    test();
-
-    printf("[ PASS ] %s\n", name);
 }
 
 int main()

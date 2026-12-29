@@ -24,12 +24,7 @@ constexpr size_t encoded_capacity(size_t length)
  *
  * @return Number of bytes written, or negative errno.
  */
-int encode(
-    const uint8_t* input,
-    size_t length,
-    uint8_t* output,
-    size_t capacity
-);
+int encode(const uint8_t* input, size_t length, uint8_t* output, size_t capacity);
 
 /**
  * @brief Decode one complete COBS frame.
@@ -39,12 +34,7 @@ int encode(
  *
  * @return Number of decoded bytes, or negative errno.
  */
-int decode(
-    const uint8_t* input,
-    size_t length,
-    uint8_t* output,
-    size_t capacity
-);
+int decode(const uint8_t* input, size_t length, uint8_t* output, size_t capacity);
 
 } // namespace protocol::cobs
 

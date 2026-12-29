@@ -13,13 +13,23 @@ add_subdirectory(
     ${CMAKE_CURRENT_BINARY_DIR}/protocols
 )
 
-add_executable(cobs_test
-    cobs_test.cpp
-)
+# Register a native protocol unit test.
+function(add_protocol_test name)
+    add_executable(${name}
+        ${name}.cpp
+    )
 
-target_link_libraries(cobs_test PRIVATE torq_protocols nanocobs)
+    target_link_libraries(${name} PRIVATE
+        torq_protocols
+    )
 
-add_test(
-    NAME cobs_test
-    COMMAND cobs_test
-)
+    add_test(
+        NAME ${name}
+        COMMAND ${name}
+    )
+endfunction()
+
+# Protocol unit tests.
+add_protocol_test(cobs_test)
+add_protocol_test(crc_test)
+add_protocol_test(serialization_test)
