@@ -8,23 +8,16 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 enable_testing()
 
-set(NANOCOBS_DIR
-    "${CMAKE_CURRENT_SOURCE_DIR}/../../../external/nanocobs"
-)
-
-add_library(nanocobs STATIC
-    ${NANOCOBS_DIR}/cobs.c
-)
-
-target_include_directories(nanocobs PUBLIC
-    ${NANOCOBS_DIR}
+add_subdirectory(
+    ..
+    ${CMAKE_CURRENT_BINARY_DIR}/protocols
 )
 
 add_executable(cobs_test
     cobs_test.cpp
 )
 
-target_link_libraries(cobs_test PRIVATE nanocobs)
+target_link_libraries(cobs_test PRIVATE torq_protocols nanocobs)
 
 add_test(
     NAME cobs_test
