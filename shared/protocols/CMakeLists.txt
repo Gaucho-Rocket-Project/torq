@@ -5,10 +5,10 @@ target_include_directories(nanocobs PUBLIC ${NANOCOBS_DIR})
 target_compile_features(nanocobs PRIVATE c_std_99)
 
 add_library(torq_protocols STATIC
-    src/demo_protocol.cpp
-    src/sensor_protocol.cpp
+    src/interface.cpp
     src/cobs.cpp
     src/crc.cpp
+    src/packet.cpp
 )
 
 target_include_directories(torq_protocols PUBLIC
