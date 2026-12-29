@@ -4,7 +4,8 @@
             "name": "Zephyr DAQ",
             "compileCommands": [
                 "${workspaceFolder}/build/daq/compile_commands.json",
-                "${workspaceFolder}/build/gse/compile_commands.json"
+                "${workspaceFolder}/build/gse/compile_commands.json",
+                "${workspaceFolder}/build/protocol_tests/compile_commands.json"
             ],
             "compilerPath": "${env:HOME}/zephyr-sdk-1.0.1/gnu/arm-zephyr-eabi/bin/arm-zephyr-eabi-g++",
             "compilerArgs": [
@@ -57,7 +58,8 @@
             "name": "Zephyr GSE",
             "compileCommands": [
                 "${workspaceFolder}/build/gse/compile_commands.json",
-                "${workspaceFolder}/build/daq/compile_commands.json"
+                "${workspaceFolder}/build/daq/compile_commands.json",
+                "${workspaceFolder}/build/protocol_tests/compile_commands.json"
             ],
             "compilerPath": "${env:HOME}/zephyr-sdk-1.0.1/gnu/arm-zephyr-eabi/bin/arm-zephyr-eabi-g++",
             "compilerArgs": [

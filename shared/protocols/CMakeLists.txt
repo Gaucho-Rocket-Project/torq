@@ -1,6 +1,7 @@
 add_library(torq_protocols STATIC
     src/demo_protocol.cpp
     src/sensor_protocol.cpp
+    src/cobs.cpp
 )
 
 target_include_directories(torq_protocols PUBLIC
