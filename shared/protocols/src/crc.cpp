@@ -1,79 +1,109 @@
 #include "crc.hpp"
 
 #include <array>
+#include <cstddef>
 
 namespace protocol::crc {
 
 namespace {
 
-// Generate the CRC lookup table at compile time.
-constexpr std::array<uint16_t, 256> generate_crc_table()
+// ============================================================
+// Compile-time lookup table generation
+// ============================================================
+
+constexpr uint16_t table_entry(uint8_t value)
+{
+    uint16_t crc = static_cast<uint16_t>(value) << 8;
+
+    for (int bit = 0; bit < 8; ++bit) {
+        if (crc & 0x8000) {
+            crc = static_cast<uint16_t>(
+                (crc << 1) ^ POLYNOMIAL
+            );
+        } else {
+            crc = static_cast<uint16_t>(crc << 1);
+        }
+    }
+
+    return crc;
+}
+
+constexpr std::array<uint16_t, 256> generate_table()
 {
     std::array<uint16_t, 256> table{};
 
     for (size_t i = 0; i < table.size(); ++i) {
-        uint16_t crc = static_cast<uint16_t>(i << 8);
-
-        for (int bit = 0; bit < 8; ++bit) {
-            crc = static_cast<uint16_t>(
-                (crc & 0x8000)
-                    ? (crc << 1) ^ CRC16_POLYNOMIAL
-                    : (crc << 1)
-            );
-        }
-
-        table[i] = crc;
+        table[i] = table_entry(
+            static_cast<uint8_t>(i)
+        );
     }
 
     return table;
 }
 
-constexpr auto CRC_TABLE = generate_crc_table();
+constexpr auto CRC_TABLE = generate_table();
 
-static_assert(CRC_TABLE.size() == 256);
 static_assert(CRC_TABLE[0] == 0x0000);
 static_assert(CRC_TABLE[1] == 0x1021);
 
 } // namespace
 
-uint16_t crc16(const uint8_t* data, size_t length)
-{
-    uint16_t crc = CRC16_INITIAL;
+// ============================================================
+// Bitwise CRC implementation
+// ============================================================
 
-    for (size_t i = 0; i < length; ++i) {
-        crc ^= static_cast<uint16_t>(data[i]) << 8;
+uint16_t crc16(std::span<const uint8_t> data)
+{
+    uint16_t crc = INITIAL_VALUE;
+
+    for (const uint8_t byte : data) {
+        crc ^= static_cast<uint16_t>(byte) << 8;
 
         for (int bit = 0; bit < 8; ++bit) {
-            crc = static_cast<uint16_t>(
-                (crc & 0x8000)
-                    ? (crc << 1) ^ CRC16_POLYNOMIAL
-                    : (crc << 1)
-            );
+            if (crc & 0x8000) {
+                crc = static_cast<uint16_t>(
+                    (crc << 1) ^ POLYNOMIAL
+                );
+            } else {
+                crc = static_cast<uint16_t>(crc << 1);
+            }
         }
     }
 
-    return crc ^ CRC16_XOR_OUT;
+    return crc ^ XOR_OUT;
 }
 
-uint16_t crc16_table(const uint8_t* data, size_t length)
-{
-    uint16_t crc = CRC16_INITIAL;
+// ============================================================
+// Lookup-table CRC implementation
+// ============================================================
 
-    for (size_t i = 0; i < length; ++i) {
-        const uint8_t index =
-            static_cast<uint8_t>((crc >> 8) ^ data[i]);
+uint16_t crc16_table(std::span<const uint8_t> data)
+{
+    uint16_t crc = INITIAL_VALUE;
+
+    for (const uint8_t byte : data) {
+        const uint8_t index = static_cast<uint8_t>(
+            (crc >> 8) ^ byte
+        );
 
         crc = static_cast<uint16_t>(
             (crc << 8) ^ CRC_TABLE[index]
         );
     }
 
-    return crc ^ CRC16_XOR_OUT;
+    return crc ^ XOR_OUT;
 }
 
-bool verify(const uint8_t* data, size_t length, uint16_t expected)
+// ============================================================
+// Verification
+// ============================================================
+
+bool verify(
+    std::span<const uint8_t> data,
+    uint16_t expected
+)
 {
-    return crc16(data, length) == expected;
+    return crc16_table(data) == expected;
 }
 
 } // namespace protocol::crc

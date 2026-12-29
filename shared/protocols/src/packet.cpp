@@ -1,10 +1,11 @@
 #include "packet.hpp"
-#include "serialization.hpp"
-#include "crc.hpp"
-#include "cobs.hpp"
 
 namespace protocol {
 
-// Generic packet implementation.
+bool valid(const PacketView& packet)
+{
+    return packet.header.payload_length ==
+           packet.payload.size();
+}
 
 } // namespace protocol

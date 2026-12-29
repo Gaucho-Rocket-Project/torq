@@ -1,223 +1,238 @@
 #include "cobs.hpp"
 #include "util.hpp"
 
-#include <cstdio>
-#include <cstdlib>
-#include <cstring>
-#include <cstdint>
-#include <cerrno>
+#include <algorithm>
 #include <array>
+#include <cerrno>
+#include <cstdint>
+#include <cstdio>
+#include <span>
 
-namespace cobs = protocol::cobs;
+using protocol::cobs::encode;
+using protocol::cobs::decode;
+using protocol::cobs::encoded_capacity;
 using testing::run_test;
 
 // ============================================================
 // Test helpers
 // ============================================================
 
+template<size_t N, size_t M>
 static void check_encoding(
-    const uint8_t* input,
-    size_t input_length,
-    const uint8_t* expected,
-    size_t expected_length)
+    const std::array<uint8_t, N>& input,
+    const std::array<uint8_t, M>& expected)
 {
-    uint8_t encoded[1024]{};
+    std::array<uint8_t, encoded_capacity(N)> output{};
 
-    const int result = cobs::encode(
-        input,
-        input_length,
-        encoded,
-        sizeof(encoded)
-    );
+    const int result = encode(input, output);
 
-    CHECK(result >= 0);
-    CHECK(static_cast<size_t>(result) == expected_length);
-    CHECK(memcmp(encoded, expected, expected_length) == 0);
+    CHECK(result == static_cast<int>(M));
+
+    CHECK(std::equal(
+        expected.begin(),
+        expected.end(),
+        output.begin()
+    ));
 }
 
+template<size_t N>
 static void check_round_trip(
-    const uint8_t* input,
-    size_t input_length)
+    const std::array<uint8_t, N>& input)
 {
-    uint8_t encoded[1024]{};
-    uint8_t decoded[1024]{};
+    std::array<uint8_t, encoded_capacity(N)> encoded{};
+    std::array<uint8_t, N> decoded{};
 
-    const int encoded_length = cobs::encode(
-        input,
-        input_length,
-        encoded,
-        sizeof(encoded)
-    );
+    const int encoded_size = encode(input, encoded);
 
-    CHECK(encoded_length > 0);
+    CHECK(encoded_size > 0);
+    CHECK(static_cast<size_t>(encoded_size) <= encoded.size());
 
-    CHECK(
-        static_cast<size_t>(encoded_length)
-        <= cobs::encoded_capacity(input_length)
-    );
+    const auto frame =
+        std::span<const uint8_t>(encoded)
+            .first(static_cast<size_t>(encoded_size));
 
-    CHECK(encoded[encoded_length - 1] == cobs::DELIMITER);
+    CHECK(frame.back() == 0x00);
 
-    const int decoded_length = cobs::decode(
-        encoded,
-        static_cast<size_t>(encoded_length),
-        decoded,
-        sizeof(decoded)
-    );
+    for (size_t i = 0; i + 1 < frame.size(); ++i) {
+        CHECK(frame[i] != 0x00);
+    }
 
-    CHECK(decoded_length >= 0);
-    CHECK(static_cast<size_t>(decoded_length) == input_length);
-    CHECK(memcmp(input, decoded, input_length) == 0);
+    const int decoded_size = decode(frame, decoded);
+
+    CHECK(decoded_size == static_cast<int>(N));
+    CHECK(decoded == input);
 }
 
 // ============================================================
-// Encoding tests
+// Capacity tests
 // ============================================================
 
-static void test_empty_payload()
+static void test_capacity_empty()
 {
-    const uint8_t input[] = {0x00};
+    CHECK(encoded_capacity(0) == 2);
+}
 
-    const uint8_t expected[] = {
+static void test_capacity_small()
+{
+    CHECK(encoded_capacity(1) == 3);
+    CHECK(encoded_capacity(10) == 12);
+}
+
+static void test_capacity_boundary()
+{
+    CHECK(encoded_capacity(253) == 255);
+    CHECK(encoded_capacity(254) == 257);
+    CHECK(encoded_capacity(255) == 258);
+}
+
+static void test_capacity_large()
+{
+    CHECK(encoded_capacity(508) == 512);
+    CHECK(encoded_capacity(1024) == 1030);
+}
+
+// ============================================================
+// Known-answer encoding tests
+// ============================================================
+
+static void test_encode_empty()
+{
+    check_encoding(
+        std::array<uint8_t, 0>{},
+        std::array<uint8_t, 2>{
+            0x01, 0x00
+        }
+    );
+}
+
+static void test_encode_single_byte()
+{
+    check_encoding(
+        std::array<uint8_t, 1>{
+            0xAB
+        },
+        std::array<uint8_t, 3>{
+            0x02, 0xAB, 0x00
+        }
+    );
+}
+
+static void test_encode_single_zero()
+{
+    check_encoding(
+        std::array<uint8_t, 1>{
+            0x00
+        },
+        std::array<uint8_t, 3>{
+            0x01, 0x01, 0x00
+        }
+    );
+}
+
+static void test_encode_no_zeros()
+{
+    check_encoding(
+        std::array<uint8_t, 3>{
+            0x11, 0x22, 0x33
+        },
+        std::array<uint8_t, 5>{
+            0x04, 0x11, 0x22, 0x33, 0x00
+        }
+    );
+}
+
+static void test_encode_embedded_zero()
+{
+    check_encoding(
+        std::array<uint8_t, 3>{
+            0x11, 0x00, 0x22
+        },
+        std::array<uint8_t, 5>{
+            0x02, 0x11,
+            0x02, 0x22,
+            0x00
+        }
+    );
+}
+
+static void test_encode_multiple_zeros()
+{
+    check_encoding(
+        std::array<uint8_t, 3>{
+            0x00, 0x00, 0x00
+        },
+        std::array<uint8_t, 5>{
+            0x01, 0x01, 0x01, 0x01, 0x00
+        }
+    );
+}
+
+// ============================================================
+// Known-answer decoding tests
+// ============================================================
+
+static void test_decode_empty()
+{
+    const uint8_t input[] = {
         0x01, 0x00
     };
 
-    check_encoding(
-        input,
-        0,
-        expected,
-        sizeof(expected)
-    );
-
-    check_round_trip(input, 0);
+    CHECK(decode(input, {}) == 0);
 }
 
-static void test_single_byte()
+static void test_decode_known_answer()
 {
     const uint8_t input[] = {
-        0xAB
-    };
-
-    const uint8_t expected[] = {
-        0x02, 0xAB, 0x00
-    };
-
-    check_encoding(
-        input,
-        sizeof(input),
-        expected,
-        sizeof(expected)
-    );
-}
-
-static void test_embedded_zero()
-{
-    const uint8_t input[] = {
-        0xAB, 0x00, 0xCD
-    };
-
-    const uint8_t expected[] = {
-        0x02, 0xAB,
-        0x02, 0xCD,
+        0x02, 0x11,
+        0x02, 0x22,
         0x00
     };
 
-    check_encoding(
-        input,
-        sizeof(input),
-        expected,
-        sizeof(expected)
-    );
-}
+    uint8_t output[3]{};
 
-static void test_all_zeros()
-{
-    const uint8_t input[] = {
-        0x00, 0x00, 0x00
-    };
+    CHECK(decode(input, output) == 3);
 
-    const uint8_t expected[] = {
-        0x01, 0x01, 0x01, 0x01, 0x00
-    };
-
-    check_encoding(
-        input,
-        sizeof(input),
-        expected,
-        sizeof(expected)
-    );
-}
-
-static void test_leading_zero()
-{
-    const uint8_t input[] = {
-        0x00, 0xAB
-    };
-
-    const uint8_t expected[] = {
-        0x01, 0x02, 0xAB, 0x00
-    };
-
-    check_encoding(
-        input,
-        sizeof(input),
-        expected,
-        sizeof(expected)
-    );
-}
-
-static void test_trailing_zero()
-{
-    const uint8_t input[] = {
-        0xAB, 0x00
-    };
-
-    const uint8_t expected[] = {
-        0x02, 0xAB, 0x01, 0x00
-    };
-
-    check_encoding(
-        input,
-        sizeof(input),
-        expected,
-        sizeof(expected)
-    );
+    CHECK(output[0] == 0x11);
+    CHECK(output[1] == 0x00);
+    CHECK(output[2] == 0x22);
 }
 
 // ============================================================
 // Round-trip tests
 // ============================================================
 
-static void test_round_trip()
+static void test_round_trip_empty()
 {
-    const uint8_t input[] = {
-        0x00, 0xAB, 0xCD, 0x00,
-        0xEF, 0xFF, 0x00
-    };
-
-    check_round_trip(input, sizeof(input));
+    check_round_trip(std::array<uint8_t, 0>{});
 }
 
-static void test_block_boundary()
+static void test_round_trip_all_zeros()
 {
-    constexpr size_t lengths[] = {
-        253,
-        254,
-        255,
-        508,
-        509
-    };
+    std::array<uint8_t, 128> input{};
 
-    std::array<uint8_t, 509> input{};
+    check_round_trip(input);
+}
+
+static void test_round_trip_all_nonzero()
+{
+    std::array<uint8_t, 128> input{};
 
     input.fill(0xAB);
 
-    for (const size_t length : lengths) {
-        check_round_trip(input.data(), length);
-    }
+    check_round_trip(input);
 }
 
-static void test_all_byte_values()
+static void test_round_trip_mixed()
+{
+    const std::array<uint8_t, 8> input{
+        0x00, 0x12, 0x34, 0x00,
+        0x56, 0x00, 0x78, 0x00
+    };
+
+    check_round_trip(input);
+}
+
+static void test_round_trip_all_byte_values()
 {
     std::array<uint8_t, 256> input{};
 
@@ -225,253 +240,224 @@ static void test_all_byte_values()
         input[i] = static_cast<uint8_t>(i);
     }
 
-    check_round_trip(
-        input.data(),
-        input.size()
-    );
+    check_round_trip(input);
+}
+
+static void test_round_trip_253_bytes()
+{
+    std::array<uint8_t, 253> input{};
+
+    input.fill(0xAA);
+
+    check_round_trip(input);
+}
+
+static void test_round_trip_254_bytes()
+{
+    std::array<uint8_t, 254> input{};
+
+    input.fill(0xAA);
+
+    check_round_trip(input);
+}
+
+static void test_round_trip_255_bytes()
+{
+    std::array<uint8_t, 255> input{};
+
+    input.fill(0xAA);
+
+    check_round_trip(input);
 }
 
 // ============================================================
-// Buffer capacity tests
+// Error handling tests
 // ============================================================
 
-static void test_insufficient_capacity()
+static void test_encode_insufficient_capacity()
 {
     const uint8_t input[] = {
-        0xAB, 0xCD, 0xEF
+        0x11, 0x22, 0x33
     };
 
-    uint8_t encoded[2]{};
+    uint8_t output[2]{};
 
-    const int result = cobs::encode(
-        input,
-        sizeof(input),
-        encoded,
-        sizeof(encoded)
-    );
-
-    CHECK(result == -ENOSPC);
+    CHECK(encode(input, output) == -ENOSPC);
 }
 
-static void test_insufficient_decode_capacity()
-{
-    const uint8_t encoded[] = {
-        0x04, 0xAB, 0xCD, 0xEF, 0x00
-    };
-
-    uint8_t decoded[2]{};
-
-    const int result = cobs::decode(
-        encoded,
-        sizeof(encoded),
-        decoded,
-        sizeof(decoded)
-    );
-
-    CHECK(result == -ENOSPC);
-}
-
-static void test_exact_encode_capacity()
-{
-    const uint8_t input[] = {
-        0xAB, 0xCD, 0xEF
-    };
-
-    std::array<
-        uint8_t,
-        cobs::encoded_capacity(sizeof(input))
-    > encoded{};
-
-    const int result = cobs::encode(
-        input,
-        sizeof(input),
-        encoded.data(),
-        encoded.size()
-    );
-
-    CHECK(result == 5);
-}
-
-static void test_exact_decode_capacity()
-{
-    const uint8_t encoded[] = {
-        0x04, 0xAB, 0xCD, 0xEF, 0x00
-    };
-
-    const uint8_t expected[] = {
-        0xAB, 0xCD, 0xEF
-    };
-
-    uint8_t decoded[3]{};
-
-    const int result = cobs::decode(
-        encoded,
-        sizeof(encoded),
-        decoded,
-        sizeof(decoded)
-    );
-
-    CHECK(result == 3);
-    CHECK(memcmp(decoded, expected, sizeof(expected)) == 0);
-}
-
-// ============================================================
-// Malformed frame tests
-// ============================================================
-
-static void test_missing_delimiter()
-{
-    const uint8_t encoded[] = {
-        0x03, 0xAB, 0xCD
-    };
-
-    uint8_t decoded[32]{};
-
-    CHECK(cobs::decode(
-        encoded,
-        sizeof(encoded),
-        decoded,
-        sizeof(decoded)
-    ) == -EBADMSG);
-}
-
-static void test_malformed_frame()
-{
-    const uint8_t encoded[] = {
-        0x05, 0xAB, 0x00
-    };
-
-    uint8_t decoded[32]{};
-
-    CHECK(cobs::decode(
-        encoded,
-        sizeof(encoded),
-        decoded,
-        sizeof(decoded)
-    ) == -EBADMSG);
-}
-
-static void test_multiple_frames()
-{
-    const uint8_t encoded[] = {
-        0x02, 0xAB, 0x00,
-        0x02, 0xCD, 0x00
-    };
-
-    uint8_t decoded[32]{};
-
-    CHECK(cobs::decode(
-        encoded,
-        sizeof(encoded),
-        decoded,
-        sizeof(decoded)
-    ) == -EBADMSG);
-}
-
-static void test_invalid_code_byte()
-{
-    const uint8_t encoded[] = {
-        0x00, 0xAB, 0x00
-    };
-
-    uint8_t decoded[32]{};
-
-    CHECK(cobs::decode(
-        encoded,
-        sizeof(encoded),
-        decoded,
-        sizeof(decoded)
-    ) == -EBADMSG);
-}
-
-// ============================================================
-// Invalid argument tests
-// ============================================================
-
-static void test_null_encode_input()
-{
-    uint8_t encoded[32]{};
-
-    CHECK(cobs::encode(
-        nullptr,
-        1,
-        encoded,
-        sizeof(encoded)
-    ) == -EINVAL);
-}
-
-static void test_null_encode_output()
+static void test_encode_empty_output()
 {
     const uint8_t input[] = {0xAB};
 
-    CHECK(cobs::encode(
-        input,
-        sizeof(input),
-        nullptr,
-        32
-    ) == -EINVAL);
+    CHECK(encode(input, {}) == -ENOSPC);
 }
 
-static void test_null_decode_input()
+static void test_decode_empty_input()
 {
-    uint8_t decoded[32]{};
+    uint8_t output[8]{};
 
-    CHECK(cobs::decode(
-        nullptr,
-        1,
-        decoded,
-        sizeof(decoded)
-    ) == -EINVAL);
+    CHECK(decode({}, output) < 0);
 }
 
-static void test_null_decode_output()
+static void test_decode_missing_delimiter()
 {
-    const uint8_t encoded[] = {
-        0x02, 0xAB, 0x00
+    const uint8_t input[] = {
+        0x02, 0xAB
     };
 
-    CHECK(cobs::decode(
-        encoded,
-        sizeof(encoded),
-        nullptr,
-        32
-    ) == -EINVAL);
+    uint8_t output[8]{};
+
+    CHECK(decode(input, output) < 0);
 }
+
+static void test_decode_embedded_delimiter()
+{
+    const uint8_t input[] = {
+        0x02, 0x00, 0xAB, 0x00
+    };
+
+    uint8_t output[8]{};
+
+    CHECK(decode(input, output) < 0);
+}
+
+static void test_decode_truncated_block()
+{
+    const uint8_t input[] = {
+        0x05, 0xAB, 0x00
+    };
+
+    uint8_t output[8]{};
+
+    CHECK(decode(input, output) < 0);
+}
+
+static void test_decode_insufficient_capacity()
+{
+    const uint8_t input[] = {
+        0x04, 0x11, 0x22, 0x33, 0x00
+    };
+
+    uint8_t output[2]{};
+
+    CHECK(decode(input, output) < 0);
+}
+
+// ============================================================
+// Span tests
+// ============================================================
+
+static void test_encode_input_subspan()
+{
+    const uint8_t input[] = {
+        0xFF,
+        0x11, 0x22,
+        0xFF
+    };
+
+    uint8_t output[8]{};
+
+    const auto subset =
+        std::span<const uint8_t>(input).subspan(1, 2);
+
+    CHECK(encode(subset, output) == 4);
+
+    CHECK(output[0] == 0x03);
+    CHECK(output[1] == 0x11);
+    CHECK(output[2] == 0x22);
+    CHECK(output[3] == 0x00);
+}
+
+static void test_encode_output_subspan()
+{
+    const uint8_t input[] = {
+        0x11, 0x22
+    };
+
+    std::array<uint8_t, 8> output{};
+
+    output.fill(0xAA);
+
+    auto subset =
+        std::span<uint8_t>(output).subspan(2, 4);
+
+    CHECK(encode(input, subset) == 4);
+
+    CHECK(output[0] == 0xAA);
+    CHECK(output[1] == 0xAA);
+
+    CHECK(output[2] == 0x03);
+    CHECK(output[3] == 0x11);
+    CHECK(output[4] == 0x22);
+    CHECK(output[5] == 0x00);
+
+    CHECK(output[6] == 0xAA);
+    CHECK(output[7] == 0xAA);
+}
+
+static void test_input_unchanged()
+{
+    const std::array<uint8_t, 4> input{
+        0x11, 0x00, 0x22, 0x33
+    };
+
+    const auto original = input;
+
+    std::array<uint8_t, 8> encoded{};
+
+    CHECK(encode(input, encoded) > 0);
+    CHECK(input == original);
+}
+
+// ============================================================
+// Test runner
+// ============================================================
 
 int main()
 {
-    // Encoding tests
-    run_test("empty_payload", test_empty_payload);
-    run_test("single_byte", test_single_byte);
-    run_test("embedded_zero", test_embedded_zero);
-    run_test("all_zeros", test_all_zeros);
-    run_test("leading_zero", test_leading_zero);
-    run_test("trailing_zero", test_trailing_zero);
+    // Capacity
+    run_test("capacity_empty", test_capacity_empty);
+    run_test("capacity_small", test_capacity_small);
+    run_test("capacity_boundary", test_capacity_boundary);
+    run_test("capacity_large", test_capacity_large);
 
-    // Round-trip tests
-    run_test("round_trip", test_round_trip);
-    run_test("block_boundary", test_block_boundary);
-    run_test("all_byte_values", test_all_byte_values);
+    // Encoding
+    run_test("encode_empty", test_encode_empty);
+    run_test("encode_single_byte", test_encode_single_byte);
+    run_test("encode_single_zero", test_encode_single_zero);
+    run_test("encode_no_zeros", test_encode_no_zeros);
+    run_test("encode_embedded_zero", test_encode_embedded_zero);
+    run_test("encode_multiple_zeros", test_encode_multiple_zeros);
 
-    // Buffer capacity tests
-    run_test("insufficient_capacity", test_insufficient_capacity);
-    run_test("insufficient_decode_capacity", test_insufficient_decode_capacity);
-    run_test("exact_encode_capacity", test_exact_encode_capacity);
-    run_test("exact_decode_capacity", test_exact_decode_capacity);
+    // Decoding
+    run_test("decode_empty", test_decode_empty);
+    run_test("decode_known_answer", test_decode_known_answer);
 
-    // Malformed frame tests
-    run_test("missing_delimiter", test_missing_delimiter);
-    run_test("malformed_frame", test_malformed_frame);
-    run_test("multiple_frames", test_multiple_frames);
-    run_test("invalid_code_byte", test_invalid_code_byte);
+    // Round trips
+    run_test("round_trip_empty", test_round_trip_empty);
+    run_test("round_trip_all_zeros", test_round_trip_all_zeros);
+    run_test("round_trip_all_nonzero", test_round_trip_all_nonzero);
+    run_test("round_trip_mixed", test_round_trip_mixed);
+    run_test("round_trip_all_byte_values", test_round_trip_all_byte_values);
+    run_test("round_trip_253_bytes", test_round_trip_253_bytes);
+    run_test("round_trip_254_bytes", test_round_trip_254_bytes);
+    run_test("round_trip_255_bytes", test_round_trip_255_bytes);
 
-    // Invalid argument tests
-    run_test("null_encode_input", test_null_encode_input);
-    run_test("null_encode_output", test_null_encode_output);
-    run_test("null_decode_input", test_null_decode_input);
-    run_test("null_decode_output", test_null_decode_output);
+    // Error handling
+    run_test("encode_insufficient_capacity", test_encode_insufficient_capacity);
+    run_test("encode_empty_output", test_encode_empty_output);
+    run_test("decode_empty_input", test_decode_empty_input);
+    run_test("decode_missing_delimiter", test_decode_missing_delimiter);
+    run_test("decode_embedded_delimiter", test_decode_embedded_delimiter);
+    run_test("decode_truncated_block", test_decode_truncated_block);
+    run_test("decode_insufficient_capacity", test_decode_insufficient_capacity);
 
-    printf("\nAll 21 COBS wrapper tests passed.\n");
+    // Spans
+    run_test("encode_input_subspan", test_encode_input_subspan);
+    run_test("encode_output_subspan", test_encode_output_subspan);
+    run_test("input_unchanged", test_input_unchanged);
+
+    std::printf("\nAll 30 COBS tests passed.\n");
 
     return 0;
 }

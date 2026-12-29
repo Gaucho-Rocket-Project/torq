@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.20)
 
-project(protocol_demo LANGUAGES CXX)
+project(protocol_demo LANGUAGES C CXX)
 
 add_subdirectory(
     ../../shared/protocols

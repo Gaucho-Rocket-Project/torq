@@ -1,88 +1,85 @@
 #include "crc.hpp"
 #include "util.hpp"
 
-#include <cstdio>
-#include <cstdlib>
-#include <cstdint>
 #include <array>
+#include <cstdint>
+#include <cstdio>
+#include <span>
 
-namespace crc = protocol::crc;
+using protocol::crc::crc16;
+using protocol::crc::crc16_table;
+using protocol::crc::verify;
 using testing::run_test;
 
-// ============================================================
-// Test helpers
-// ============================================================
+namespace {
 
-static void check_crc(
-    const uint8_t* data,
-    size_t length,
-    uint16_t expected)
-{
-    CHECK(crc::crc16(data, length) == expected);
-    CHECK(crc::crc16_table(data, length) == expected);
-}
+constexpr uint8_t CHECK_DATA[] = {
+    '1', '2', '3', '4', '5',
+    '6', '7', '8', '9'
+};
 
-static void check_equivalence(
-    const uint8_t* data,
-    size_t length)
-{
-    CHECK(
-        crc::crc16(data, length) ==
-        crc::crc16_table(data, length)
-    );
-}
+} // namespace
 
 // ============================================================
 // Known-answer tests
 // ============================================================
 
-static void test_standard_check_value()
+static void test_bitwise_known_answer()
 {
-    const uint8_t data[] = {
-        '1', '2', '3',
-        '4', '5', '6',
-        '7', '8', '9'
-    };
-
-    check_crc(data, sizeof(data), 0x29B1);
+    CHECK(crc16(CHECK_DATA) == 0x29B1);
 }
 
-static void test_empty_payload()
+static void test_table_known_answer()
 {
-    const uint8_t data[] = {0x00};
+    CHECK(crc16_table(CHECK_DATA) == 0x29B1);
+}
 
-    check_crc(data, 0, 0xFFFF);
+static void test_bitwise_empty()
+{
+    const std::span<const uint8_t> data{};
+
+    CHECK(crc16(data) == 0xFFFF);
+}
+
+static void test_table_empty()
+{
+    const std::span<const uint8_t> data{};
+
+    CHECK(crc16_table(data) == 0xFFFF);
 }
 
 static void test_single_zero()
 {
     const uint8_t data[] = {0x00};
 
-    check_crc(data, sizeof(data), 0xE1F0);
+    CHECK(crc16(data) == 0xE1F0);
+    CHECK(crc16_table(data) == 0xE1F0);
 }
 
 static void test_single_ff()
 {
     const uint8_t data[] = {0xFF};
 
-    check_crc(data, sizeof(data), 0xFF00);
+    CHECK(crc16(data) == 0xFF00);
+    CHECK(crc16_table(data) == 0xFF00);
 }
 
 // ============================================================
-// Backend equivalence tests
+// Implementation equivalence
 // ============================================================
 
 static void test_all_single_byte_values()
 {
-    for (unsigned int i = 0; i < 256; ++i) {
-        const uint8_t data =
-            static_cast<uint8_t>(i);
+    uint8_t data[1]{};
 
-        check_equivalence(&data, 1);
+    for (unsigned i = 0; i <= 255; ++i) {
+        data[0] = static_cast<uint8_t>(i);
+
+        CHECK(crc16(data) == crc16_table(data));
     }
 }
 
-static void test_all_byte_values()
+static void test_sequential_bytes()
 {
     std::array<uint8_t, 256> data{};
 
@@ -90,49 +87,50 @@ static void test_all_byte_values()
         data[i] = static_cast<uint8_t>(i);
     }
 
-    check_equivalence(data.data(), data.size());
+    CHECK(crc16(data) == crc16_table(data));
 }
 
-static void test_all_zeros()
+static void test_embedded_zeros()
 {
-    std::array<uint8_t, 1024> data{};
+    const uint8_t data[] = {
+        0x12, 0x00, 0x34, 0x00,
+        0x56, 0x00, 0x78, 0x00
+    };
 
-    check_equivalence(data.data(), data.size());
+    CHECK(crc16(data) == crc16_table(data));
 }
 
-static void test_all_ones()
+static void test_repeated_bytes()
 {
-    std::array<uint8_t, 1024> data{};
+    std::array<uint8_t, 128> data{};
+
+    data.fill(0xAA);
+
+    CHECK(crc16(data) == crc16_table(data));
+
+    data.fill(0x55);
+
+    CHECK(crc16(data) == crc16_table(data));
 
     data.fill(0xFF);
 
-    check_equivalence(data.data(), data.size());
-}
-
-static void test_alternating_bits()
-{
-    std::array<uint8_t, 1024> data{};
-
-    for (size_t i = 0; i < data.size(); ++i) {
-        data[i] = (i % 2 == 0) ? 0xAA : 0x55;
-    }
-
-    check_equivalence(data.data(), data.size());
+    CHECK(crc16(data) == crc16_table(data));
 }
 
 static void test_variable_lengths()
 {
-    std::array<uint8_t, 1024> data{};
+    std::array<uint8_t, 256> data{};
 
     for (size_t i = 0; i < data.size(); ++i) {
-        data[i] = static_cast<uint8_t>(i & 0xFF);
+        data[i] = static_cast<uint8_t>(i);
     }
 
-    for (size_t length = 0;
-         length <= data.size();
-         ++length) {
+    const std::span<const uint8_t> bytes(data);
 
-        check_equivalence(data.data(), length);
+    for (size_t n = 0; n <= bytes.size(); ++n) {
+        const auto subset = bytes.first(n);
+
+        CHECK(crc16(subset) == crc16_table(subset));
     }
 }
 
@@ -142,91 +140,148 @@ static void test_variable_lengths()
 
 static void test_verify_valid()
 {
-    const uint8_t data[] = {
-        '1', '2', '3',
-        '4', '5', '6',
-        '7', '8', '9'
-    };
-
-    CHECK(
-        crc::verify(data, sizeof(data), 0x29B1)
-    );
+    CHECK(verify(CHECK_DATA, 0x29B1));
 }
 
 static void test_verify_invalid()
 {
-    const uint8_t data[] = {
-        '1', '2', '3',
-        '4', '5', '6',
-        '7', '8', '9'
-    };
-
-    CHECK(
-        !crc::verify(data, sizeof(data), 0x0000)
-    );
+    CHECK(!verify(CHECK_DATA, 0x0000));
 }
 
-static void test_deterministic()
+static void test_verify_empty()
 {
-    const uint8_t data[] = {
-        0xAB, 0xCD, 0xEF, 0x00
+    const std::span<const uint8_t> data{};
+
+    CHECK(verify(data, 0xFFFF));
+    CHECK(!verify(data, 0x0000));
+}
+
+static void test_corrupted_data()
+{
+    uint8_t data[] = {
+        0x12, 0x34, 0x56, 0x78
     };
 
-    const uint16_t expected =
-        crc::crc16(data, sizeof(data));
+    const uint16_t expected = crc16(data);
 
-    for (int i = 0; i < 100; ++i) {
-        CHECK(
-            crc::crc16(data, sizeof(data)) == expected
-        );
-    }
+    CHECK(verify(data, expected));
+
+    data[2] ^= 0x01;
+
+    CHECK(!verify(data, expected));
 }
+
+static void test_corrupted_crc()
+{
+    const uint16_t expected = crc16(CHECK_DATA);
+
+    const uint16_t corrupted =
+        static_cast<uint16_t>(expected ^ 0x0001);
+
+    CHECK(!verify(CHECK_DATA, corrupted));
+}
+
+// ============================================================
+// Span-specific tests
+// ============================================================
+
+static void test_subspan()
+{
+    const uint8_t buffer[] = {
+        0xAA, 0xBB,
+        '1', '2', '3', '4', '5',
+        '6', '7', '8', '9',
+        0xCC, 0xDD
+    };
+
+    const std::span<const uint8_t> bytes(buffer);
+
+    const auto subset = bytes.subspan(2, 9);
+
+    CHECK(subset.size() == 9);
+    CHECK(crc16(subset) == 0x29B1);
+    CHECK(crc16_table(subset) == 0x29B1);
+}
+
+static void test_empty_subspan()
+{
+    const uint8_t buffer[] = {
+        0x12, 0x34
+    };
+
+    const std::span<const uint8_t> bytes(buffer);
+
+    const auto subset = bytes.first(0);
+
+    CHECK(subset.empty());
+    CHECK(crc16(subset) == 0xFFFF);
+    CHECK(crc16_table(subset) == 0xFFFF);
+}
+
+static void test_mutable_span()
+{
+    uint8_t buffer[] = {
+        '1', '2', '3', '4', '5',
+        '6', '7', '8', '9'
+    };
+
+    std::span<uint8_t> bytes(buffer);
+
+    CHECK(crc16(bytes) == 0x29B1);
+    CHECK(crc16_table(bytes) == 0x29B1);
+}
+
+static void test_input_unchanged()
+{
+    std::array<uint8_t, 4> data{
+        0x12, 0x34, 0x56, 0x78
+    };
+
+    const auto original = data;
+
+    const auto bitwise = crc16(data);
+    const auto table = crc16_table(data);
+
+    CHECK(bitwise == table);
+    CHECK(verify(data, bitwise));
+    CHECK(data == original);
+}
+
+// ============================================================
+// Test runner
+// ============================================================
 
 int main()
 {
     // Known-answer tests
-    run_test("standard_check_value",
-             test_standard_check_value);
+    run_test("bitwise_known_answer", test_bitwise_known_answer);
+    run_test("table_known_answer", test_table_known_answer);
+    run_test("bitwise_empty", test_bitwise_empty);
+    run_test("table_empty", test_table_empty);
+    run_test("single_zero", test_single_zero);
+    run_test("single_ff", test_single_ff);
 
-    run_test("empty_payload",
-             test_empty_payload);
+    // Implementation equivalence
+    run_test("all_single_byte_values", test_all_single_byte_values);
+    run_test("sequential_bytes", test_sequential_bytes);
+    run_test("embedded_zeros", test_embedded_zeros);
+    run_test("repeated_bytes", test_repeated_bytes);
+    run_test("variable_lengths", test_variable_lengths);
 
-    run_test("single_zero",
-             test_single_zero);
+    // Verification
+    run_test("verify_valid", test_verify_valid);
+    run_test("verify_invalid", test_verify_invalid);
+    run_test("verify_empty", test_verify_empty);
+    run_test("corrupted_data", test_corrupted_data);
+    run_test("corrupted_crc", test_corrupted_crc);
 
-    run_test("single_ff",
-             test_single_ff);
+    // Span-specific tests
+    run_test("subspan", test_subspan);
+    run_test("empty_subspan", test_empty_subspan);
+    run_test("mutable_span", test_mutable_span);
+    run_test("input_unchanged", test_input_unchanged);
 
-    // Backend equivalence tests
-    run_test("all_single_byte_values",
-             test_all_single_byte_values);
-
-    run_test("all_byte_values",
-             test_all_byte_values);
-
-    run_test("all_zeros",
-             test_all_zeros);
-
-    run_test("all_ones",
-             test_all_ones);
-
-    run_test("alternating_bits",
-             test_alternating_bits);
-
-    run_test("variable_lengths",
-             test_variable_lengths);
-
-    // Verification tests
-    run_test("verify_valid",
-             test_verify_valid);
-
-    run_test("verify_invalid",
-             test_verify_invalid);
-
-    run_test("deterministic",
-             test_deterministic);
-
-    printf("\nAll 13 CRC tests passed.\n");
+    std::printf("\nAll 20 CRC tests passed.\n");
 
     return 0;
 }

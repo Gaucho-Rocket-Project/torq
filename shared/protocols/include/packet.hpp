@@ -1,10 +1,13 @@
 #ifndef PROTOCOL_PACKET_HPP
 #define PROTOCOL_PACKET_HPP
 
-#include <stdint.h>
-#include <stddef.h>
+#include <cstdint>
+#include <cstddef>
+#include <span>
 
 namespace protocol {
+
+inline constexpr size_t PACKET_HEADER_SIZE = 4;
 
 struct PacketHeader {
     uint8_t version{};
@@ -14,8 +17,10 @@ struct PacketHeader {
 
 struct PacketView {
     PacketHeader header{};
-    const uint8_t* payload{};
+    std::span<const uint8_t> payload{};
 };
+
+bool valid(const PacketView& packet);
 
 } // namespace protocol
 

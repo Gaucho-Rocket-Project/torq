@@ -1,6 +1,24 @@
 {
     "configurations": [
         {
+            "name": "Host protocol tests (macOS)",
+            "compileCommands": [
+                "${workspaceFolder}/build/protocol_tests/compile_commands.json"
+            ],
+            "compilerPath": "/usr/bin/clang++",
+            "compilerArgs": [
+                "-isysroot",
+                "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk"
+            ],
+            "intelliSenseMode": "macos-clang-arm64",
+            "cStandard": "c99",
+            "cppStandard": "c++17",
+            "includePath": [
+                "${workspaceFolder}/shared/protocols/include",
+                "${workspaceFolder}/external/nanocobs"
+            ]
+        },
+        {
             "name": "Zephyr DAQ",
             "compileCommands": [
                 "${workspaceFolder}/build/daq/compile_commands.json",
@@ -17,6 +35,8 @@
             "cppStandard": "c++17",
             "includePath": [
                 "${workspaceFolder}/apps/daq/include",
+                "${workspaceFolder}/shared/protocols/include",
+                "${workspaceFolder}/external/nanocobs",
                 "${env:HOME}/zephyrproject/zephyr/include",
                 "${workspaceFolder}/build/daq/zephyr/include/generated",
                 "${env:HOME}/zephyrproject/zephyr/soc/st/stm32",
@@ -71,6 +91,8 @@
             "cppStandard": "c++17",
             "includePath": [
                 "${workspaceFolder}/apps/gse/include",
+                "${workspaceFolder}/shared/protocols/include",
+                "${workspaceFolder}/external/nanocobs",
                 "${workspaceFolder}/generated/mavlink",
                 "${env:HOME}/zephyrproject/zephyr/include",
                 "${workspaceFolder}/build/gse/zephyr/include/generated",

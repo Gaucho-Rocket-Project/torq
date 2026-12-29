@@ -1,10 +1,11 @@
 #ifndef PROTOCOL_SERIALIZATION_HPP
 #define PROTOCOL_SERIALIZATION_HPP
 
-#include <stdint.h>
-#include <stddef.h>
+#include <cstdint>
+#include <cstddef>
 #include <type_traits>
 #include <limits>
+#include <span>
 
 namespace protocol {
 
@@ -14,11 +15,8 @@ namespace protocol {
 
 class BinaryWriter {
 public:
-    BinaryWriter(uint8_t* buffer, size_t capacity)
-        : buffer_(buffer),
-          capacity_(capacity),
-          position_(0),
-          good_(buffer != nullptr || capacity == 0) {}
+    explicit BinaryWriter(std::span<uint8_t> buffer) 
+        : buffer_(buffer) {}
 
     template<typename T>
     bool write(T value)
@@ -61,12 +59,12 @@ public:
 
     size_t capacity() const
     {
-        return capacity_;
+        return buffer_.size();
     }
 
     size_t remaining() const
     {
-        return capacity_ - position_;
+        return buffer_.size() - position_;
     }
 
     bool good() const
@@ -74,11 +72,15 @@ public:
         return good_;
     }
 
+    std::span<const uint8_t> written() const
+    {
+        return buffer_.first(position_);
+    }
+
 private:
-    uint8_t* buffer_;
-    size_t capacity_;
-    size_t position_;
-    bool good_;
+    std::span<uint8_t> buffer_;
+    size_t position_{0};
+    bool good_{true};
 };
 
 // ============================================================
@@ -87,11 +89,8 @@ private:
 
 class BinaryReader {
 public:
-    BinaryReader(const uint8_t* buffer, size_t length)
-        : buffer_(buffer),
-          length_(length),
-          position_(0),
-          good_(buffer != nullptr || length == 0) {}
+    explicit BinaryReader(std::span<const uint8_t> buffer) 
+        : buffer_(buffer) {}
 
     template<typename T>
     bool read(T& value)
@@ -122,22 +121,7 @@ public:
             );
         }
 
-        if constexpr (std::is_signed_v<T>) {
-            constexpr U signed_max =
-                static_cast<U>(std::numeric_limits<T>::max());
-
-            if (raw > signed_max) {
-                value = static_cast<T>(
-                    -1 - static_cast<T>(
-                        std::numeric_limits<U>::max() - raw
-                    )
-                );
-            } else {
-                value = static_cast<T>(raw);
-            }
-        } else {
-            value = raw;
-        }
+        value = static_cast<T>(raw);
 
         return true;
     }
@@ -149,7 +133,7 @@ public:
 
     size_t remaining() const
     {
-        return length_ - position_;
+        return buffer_.size() - position_;
     }
 
     bool good() const
@@ -157,11 +141,15 @@ public:
         return good_;
     }
 
+    std::span<const uint8_t> unread() const
+    {
+        return buffer_.subspan(position_);
+    }
+
 private:
-    const uint8_t* buffer_;
-    size_t length_;
-    size_t position_;
-    bool good_;
+    std::span<const uint8_t> buffer_;
+    size_t position_{0};
+    bool good_{true};
 };
 
 } // namespace protocol

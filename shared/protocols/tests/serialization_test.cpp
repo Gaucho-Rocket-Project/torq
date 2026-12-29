@@ -24,7 +24,7 @@ static void check_encoding(
 
     uint8_t buffer[sizeof(T)]{};
 
-    BinaryWriter writer(buffer, sizeof(buffer));
+    BinaryWriter writer(buffer);
 
     CHECK(writer.write(value));
     CHECK(writer.good());
@@ -41,12 +41,12 @@ static void check_round_trip(T input)
 {
     uint8_t buffer[sizeof(T)]{};
 
-    BinaryWriter writer(buffer, sizeof(buffer));
+    BinaryWriter writer(buffer);
 
     CHECK(writer.write(input));
     CHECK(writer.good());
 
-    BinaryReader reader(buffer, writer.size());
+    BinaryReader reader(writer.written());
 
     T output{};
 
@@ -74,7 +74,7 @@ static void test_writer_initial_state()
 {
     uint8_t buffer[16]{};
 
-    BinaryWriter writer(buffer, sizeof(buffer));
+    BinaryWriter writer(buffer);
 
     CHECK(writer.good());
     CHECK(writer.size() == 0);
@@ -82,17 +82,9 @@ static void test_writer_initial_state()
     CHECK(writer.remaining() == sizeof(buffer));
 }
 
-static void test_writer_null_buffer()
-{
-    BinaryWriter writer(nullptr, 16);
-
-    CHECK(!writer.good());
-    CHECK(writer.size() == 0);
-}
-
 static void test_writer_empty_buffer()
 {
-    BinaryWriter writer(nullptr, 0);
+    BinaryWriter writer(std::span<uint8_t>{});
 
     CHECK(writer.good());
     CHECK(writer.size() == 0);
@@ -107,24 +99,16 @@ static void test_reader_initial_state()
 {
     const uint8_t buffer[16]{};
 
-    BinaryReader reader(buffer, sizeof(buffer));
+    BinaryReader reader(buffer);
 
     CHECK(reader.good());
     CHECK(reader.position() == 0);
     CHECK(reader.remaining() == sizeof(buffer));
 }
 
-static void test_reader_null_buffer()
-{
-    BinaryReader reader(nullptr, 16);
-
-    CHECK(!reader.good());
-    CHECK(reader.position() == 0);
-}
-
 static void test_reader_empty_buffer()
 {
-    BinaryReader reader(nullptr, 0);
+    BinaryReader reader(std::span<uint8_t>{});
 
     CHECK(reader.good());
     CHECK(reader.position() == 0);
@@ -212,7 +196,7 @@ static void test_unsigned_decoding()
         0x78, 0x56, 0x34, 0x12
     };
 
-    BinaryReader reader(buffer, sizeof(buffer));
+    BinaryReader reader(buffer);
 
     uint32_t value{};
 
@@ -227,7 +211,7 @@ static void test_signed_decoding()
         0xFE, 0xFF
     };
 
-    BinaryReader reader(buffer, sizeof(buffer));
+    BinaryReader reader(buffer);
 
     int16_t value{};
 
@@ -298,7 +282,7 @@ static void test_writer_overflow()
 {
     uint8_t buffer[2]{0xAA, 0xBB};
 
-    BinaryWriter writer(buffer, sizeof(buffer));
+    BinaryWriter writer(buffer);
 
     CHECK(!writer.write<uint32_t>(0x12345678));
 
@@ -317,7 +301,7 @@ static void test_reader_underflow()
         0x12, 0x34
     };
 
-    BinaryReader reader(buffer, sizeof(buffer));
+    BinaryReader reader(buffer);
 
     uint32_t value = 0xDEADBEEF;
 
@@ -335,7 +319,7 @@ static void test_exact_write_capacity()
 {
     uint8_t buffer[4]{};
 
-    BinaryWriter writer(buffer, sizeof(buffer));
+    BinaryWriter writer(buffer);
 
     CHECK(writer.write<uint32_t>(0x12345678));
     CHECK(writer.good());
@@ -349,7 +333,7 @@ static void test_exact_read_capacity()
         0x78, 0x56, 0x34, 0x12
     };
 
-    BinaryReader reader(buffer, sizeof(buffer));
+    BinaryReader reader(buffer);
 
     uint32_t value{};
 
@@ -362,7 +346,7 @@ static void test_exact_read_capacity()
 
 static void test_write_empty_buffer()
 {
-    BinaryWriter writer(nullptr, 0);
+    BinaryWriter writer(std::span<uint8_t>{});
 
     CHECK(!writer.write<uint8_t>(0xAB));
     CHECK(!writer.good());
@@ -371,7 +355,7 @@ static void test_write_empty_buffer()
 
 static void test_read_empty_buffer()
 {
-    BinaryReader reader(nullptr, 0);
+    BinaryReader reader(std::span<uint8_t>{});
 
     uint8_t value = 0xAB;
 
@@ -389,7 +373,7 @@ static void test_writer_persistent_error()
 {
     uint8_t buffer[2]{};
 
-    BinaryWriter writer(buffer, sizeof(buffer));
+    BinaryWriter writer(buffer);
 
     CHECK(!writer.write<uint32_t>(0x12345678));
     CHECK(!writer.good());
@@ -408,7 +392,7 @@ static void test_reader_persistent_error()
         0xAB, 0xCD
     };
 
-    BinaryReader reader(buffer, sizeof(buffer));
+    BinaryReader reader(buffer);
 
     uint32_t large_value{};
     uint8_t small_value{};
@@ -431,7 +415,7 @@ static void test_multiple_values()
 {
     uint8_t buffer[7]{};
 
-    BinaryWriter writer(buffer, sizeof(buffer));
+    BinaryWriter writer(buffer);
 
     CHECK(writer.write<uint8_t>(0xAB));
     CHECK(writer.write<uint16_t>(0x1234));
@@ -451,7 +435,7 @@ static void test_multiple_values()
         std::memcmp(buffer, expected, sizeof(expected)) == 0
     );
 
-    BinaryReader reader(buffer, writer.size());
+    BinaryReader reader(buffer);
 
     uint8_t a{};
     uint16_t b{};
@@ -470,6 +454,157 @@ static void test_multiple_values()
 }
 
 // ============================================================
+// Span tests
+// ============================================================
+
+static void test_writer_written()
+{
+    uint8_t buffer[16]{};
+
+    BinaryWriter writer(buffer);
+
+    CHECK(writer.write<uint32_t>(0x12345678));
+
+    const auto written = writer.written();
+
+    CHECK(written.data() == buffer);
+    CHECK(written.size() == 4);
+
+    CHECK(written[0] == 0x78);
+    CHECK(written[1] == 0x56);
+    CHECK(written[2] == 0x34);
+    CHECK(written[3] == 0x12);
+}
+
+static void test_writer_written_empty()
+{
+    uint8_t buffer[16]{};
+
+    BinaryWriter writer(buffer);
+
+    CHECK(writer.written().empty());
+    CHECK(writer.written().size() == 0);
+}
+
+static void test_writer_written_after_failure()
+{
+    uint8_t buffer[4]{};
+
+    BinaryWriter writer(buffer);
+
+    CHECK(writer.write<uint16_t>(0x1234));
+    CHECK(!writer.write<uint32_t>(0x12345678));
+
+    const auto written = writer.written();
+
+    CHECK(!writer.good());
+    CHECK(written.size() == 2);
+    CHECK(written[0] == 0x34);
+    CHECK(written[1] == 0x12);
+}
+
+static void test_reader_unread()
+{
+    const uint8_t buffer[] = {
+        0xAB, 0xCD, 0xEF
+    };
+
+    BinaryReader reader(buffer);
+
+    uint8_t value{};
+
+    CHECK(reader.read(value));
+    CHECK(value == 0xAB);
+
+    const auto unread = reader.unread();
+
+    CHECK(unread.size() == 2);
+    CHECK(unread.data() == buffer + 1);
+    CHECK(unread[0] == 0xCD);
+    CHECK(unread[1] == 0xEF);
+}
+
+static void test_reader_unread_empty()
+{
+    const uint8_t buffer[] = {
+        0x34, 0x12
+    };
+
+    BinaryReader reader(buffer);
+
+    uint16_t value{};
+
+    CHECK(reader.read(value));
+    CHECK(value == 0x1234);
+    CHECK(reader.unread().empty());
+    CHECK(reader.good());
+}
+
+static void test_reader_unread_after_failure()
+{
+    const uint8_t buffer[] = {
+        0xAB, 0xCD
+    };
+
+    BinaryReader reader(buffer);
+
+    uint32_t value{};
+
+    CHECK(!reader.read(value));
+
+    const auto unread = reader.unread();
+
+    CHECK(!reader.good());
+    CHECK(unread.size() == 2);
+    CHECK(unread.data() == buffer);
+    CHECK(unread[0] == 0xAB);
+    CHECK(unread[1] == 0xCD);
+}
+
+static void test_writer_subspan()
+{
+    uint8_t buffer[8]{};
+
+    auto bytes = std::span<uint8_t>(buffer);
+
+    BinaryWriter writer(bytes.subspan(2, 4));
+
+    CHECK(writer.write<uint32_t>(0x12345678));
+    CHECK(writer.capacity() == 4);
+    CHECK(writer.remaining() == 0);
+
+    CHECK(buffer[0] == 0x00);
+    CHECK(buffer[1] == 0x00);
+    CHECK(buffer[2] == 0x78);
+    CHECK(buffer[3] == 0x56);
+    CHECK(buffer[4] == 0x34);
+    CHECK(buffer[5] == 0x12);
+    CHECK(buffer[6] == 0x00);
+    CHECK(buffer[7] == 0x00);
+}
+
+static void test_reader_subspan()
+{
+    const uint8_t buffer[] = {
+        0xAA, 0xBB,
+        0x78, 0x56, 0x34, 0x12,
+        0xCC, 0xDD
+    };
+
+    auto bytes = std::span<const uint8_t>(buffer);
+
+    BinaryReader reader(bytes.subspan(2, 4));
+
+    uint32_t value{};
+
+    CHECK(reader.read(value));
+    CHECK(value == 0x12345678);
+    CHECK(reader.position() == 4);
+    CHECK(reader.remaining() == 0);
+    CHECK(reader.good());
+}
+
+// ============================================================
 // Test runner
 // ============================================================
 
@@ -477,12 +612,10 @@ int main()
 {
     // Writer state
     run_test("writer_initial_state", test_writer_initial_state);
-    run_test("writer_null_buffer", test_writer_null_buffer);
     run_test("writer_empty_buffer", test_writer_empty_buffer);
 
     // Reader state
     run_test("reader_initial_state", test_reader_initial_state);
-    run_test("reader_null_buffer", test_reader_null_buffer);
     run_test("reader_empty_buffer", test_reader_empty_buffer);
 
     // Known-answer encoding
@@ -519,7 +652,19 @@ int main()
     // Sequential operations
     run_test("multiple_values", test_multiple_values);
 
-    std::printf("\nAll 28 serialization tests passed.\n");
+    // Span operations
+    run_test("writer_written", test_writer_written);
+    run_test("writer_written_empty", test_writer_written_empty);
+    run_test("writer_written_after_failure", test_writer_written_after_failure);
+
+    run_test("reader_unread", test_reader_unread);
+    run_test("reader_unread_empty", test_reader_unread_empty);
+    run_test("reader_unread_after_failure", test_reader_unread_after_failure);
+
+    run_test("writer_subspan", test_writer_subspan);
+    run_test("reader_subspan", test_reader_subspan);
+
+    std::printf("\nAll 34 serialization tests passed.\n");
 
     return 0;
 }
