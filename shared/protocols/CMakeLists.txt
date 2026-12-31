@@ -16,6 +16,7 @@ add_library(torq_protocols STATIC
     src/crc.cpp
     src/packet.cpp
     src/parser.cpp
+    src/frame.cpp
 )
 
 target_include_directories(torq_protocols PUBLIC
