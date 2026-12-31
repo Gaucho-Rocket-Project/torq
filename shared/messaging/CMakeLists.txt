@@ -2,6 +2,7 @@
 add_library(torq_messaging STATIC
     src/messages.cpp
     src/interface.cpp
+    src/payload.cpp
 )
 
 target_include_directories(torq_messaging PUBLIC

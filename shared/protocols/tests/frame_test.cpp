@@ -1,5 +1,6 @@
 #include "frame.hpp"
 #include "util.hpp"
+#include "parser.hpp"
 
 #include <algorithm>
 #include <array>
@@ -226,6 +227,57 @@ static void test_malformed_frame()
     ));
 }
 
+// ============================================================
+// Stream parser integration tests
+// ============================================================
+
+static void test_stream_parser_integration()
+{
+    constexpr std::array<uint8_t, 11> input{
+        0x04, 0x01, 0x02, 0x03,
+        0x02, 0xAB,
+        0x04, 0xCD, 0xB1, 0x69,
+        0x00
+    };
+
+    std::array<uint8_t, 11> storage{};
+    std::array<uint8_t, 9> workspace{};
+
+    protocol::StreamParser parser(storage, 0x00);
+
+    for (size_t i = 0; i < input.size() - 1; ++i) {
+        CHECK(parser.push(input[i]) ==
+              protocol::StreamResult::INCOMPLETE);
+    }
+
+    CHECK(parser.push(input.back()) ==
+          protocol::StreamResult::COMPLETE);
+
+    const auto frame = parser.frame();
+
+    CHECK(frame.size() == input.size());
+
+    CHECK(std::equal(
+        frame.begin(),
+        frame.end(),
+        input.begin(),
+        input.end()
+    ));
+
+    PacketView packet{};
+
+    CHECK(protocol::decode_frame(frame, workspace, packet));
+
+    CHECK(packet.header.version == 1);
+    CHECK(packet.header.type == 2);
+    CHECK(packet.header.payload_length == 3);
+
+    CHECK(packet.payload.size() == 3);
+    CHECK(packet.payload[0] == 0xAB);
+    CHECK(packet.payload[1] == 0x00);
+    CHECK(packet.payload[2] == 0xCD);
+}
+
 int main()
 {
     // Frame known-answer tests
@@ -242,7 +294,10 @@ int main()
     run_test("corrupted_frame", test_corrupted_frame);
     run_test("malformed_frame", test_malformed_frame);
 
-    std::printf("\nAll 6 frame tests passed.\n");
+    // Stream parser integration tests
+    run_test("stream_parser_integration", test_stream_parser_integration);
+
+    std::printf("\nAll 7 frame tests passed.\n");
 
     return 0;
 }

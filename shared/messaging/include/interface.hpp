@@ -1,5 +1,5 @@
-#ifndef PROTOCOL_INTERFACE_HPP
-#define PROTOCOL_INTERFACE_HPP
+#ifndef MESSAGING_INTERFACE_HPP
+#define MESSAGING_INTERFACE_HPP
 
 #include "sensors.hpp"
 
@@ -10,4 +10,4 @@ bool valid(const LoadCell& sample);
 
 } // namespace messaging
 
-#endif // PROTOCOL_INTERFACE_HPP
+#endif // MESSAGING_INTERFACE_HPP

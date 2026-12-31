@@ -41,3 +41,4 @@ endfunction()
 # Messaging unit tests.
 add_messaging_test(messages_test)
 add_messaging_test(interface_test)
+add_messaging_test(payload_test)

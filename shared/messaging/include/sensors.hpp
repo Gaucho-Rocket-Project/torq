@@ -1,5 +1,5 @@
-#ifndef PROTOCOL_SENSORS_HPP
-#define PROTOCOL_SENSORS_HPP
+#ifndef MESSAGING_SENSORS_HPP
+#define MESSAGING_SENSORS_HPP
 
 #include <stdint.h>
 
@@ -61,4 +61,4 @@ struct Sensors {
 
 } // namespace messaging
 
-#endif // PROTOCOL_SENSORS_HPP
+#endif // MESSAGING_SENSORS_HPP

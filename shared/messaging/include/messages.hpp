@@ -1,5 +1,5 @@
-#ifndef PROTOCOL_MESSAGES_HPP
-#define PROTOCOL_MESSAGES_HPP
+#ifndef MESSAGING_MESSAGES_HPP
+#define MESSAGING_MESSAGES_HPP
 
 #include <cstdint>
 
@@ -64,4 +64,4 @@ bool valid_combination(MessageType type, Result result);
 
 } // namespace messaging
 
-#endif // PROTOCOL_MESSAGES_HPP
+#endif // MESSAGING_MESSAGES_HPP
