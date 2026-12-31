@@ -17,6 +17,11 @@ using messaging::serialize_payload;
 using messaging::deserialize_payload;
 using testing::run_test;
 
+using messaging::Message;
+using messaging::MessageType;
+using messaging::Result;
+using messaging::Command;
+
 // ============================================================
 // Test data
 // ============================================================
@@ -476,24 +481,230 @@ static void test_sensors_deserialize_failure()
 }
 
 // ============================================================
-// Test runner
+// Message test data
 // ============================================================
 
-int main()
+static constexpr Message MESSAGE_SAMPLE{
+    .request_id = 0x01020304,
+    .type = MessageType::COMPLETED,
+    .result = Result::SUCCESS,
+    .command = Command::STATUS
+};
+
+static constexpr std::array<uint8_t, 7> MESSAGE_EXPECTED{
+    0x04, 0x03, 0x02, 0x01, // request_id
+    0x03,                   // type
+    0x01,                   // result
+    0x04                    // command
+};
+
+static void check_equal(
+    const Message& actual,
+    const Message& expected
+)
 {
-    // Message catalog tests
-    run_test("catalog", test_catalog);
+    CHECK(actual.request_id == expected.request_id);
+    CHECK(actual.type == expected.type);
+    CHECK(actual.result == expected.result);
+    CHECK(actual.command == expected.command);
+}
 
-    // Load cell known-answer tests
-    run_test("load_cell_serialize_known_answer", test_load_cell_serialize_known_answer);
-    run_test("load_cell_deserialize_known_answer", test_load_cell_deserialize_known_answer);
+// ============================================================
+// Message known-answer tests
+// ============================================================
 
-    // Load cell round-trip tests
-    run_test("load_cell_round_trip", test_load_cell_round_trip);
+static void test_message_serialize_known_answer()
+{
+    std::array<uint8_t, messaging::MESSAGE_PAYLOAD_SIZE> output{};
 
-    // Load cell failure tests
-    run_test("load_cell_serialize_failure", test_load_cell_serialize_failure);
-    run_test("load_cell_deserialize_failure", test_load_cell_deserialize_failure);
+    CHECK(messaging::valid(MESSAGE_SAMPLE));
+
+    CHECK(messaging::MESSAGE_PAYLOAD_SIZE ==
+          MESSAGE_EXPECTED.size());
+
+    CHECK(serialize_payload(MESSAGE_SAMPLE, output) == 7);
+    CHECK(output == MESSAGE_EXPECTED);
+}
+
+static void test_message_deserialize_known_answer()
+{
+    Message message{};
+
+    CHECK(deserialize_payload(MESSAGE_EXPECTED, message));
+
+    check_equal(message, MESSAGE_SAMPLE);
+}
+
+// ============================================================
+// Message round-trip tests
+// ============================================================
+
+static void test_message_round_trip()
+{
+    constexpr std::array<Message, 6> messages{{
+        {
+            1,
+            MessageType::REQUEST,
+            Result::NONE,
+            Command::STATUS
+        },
+        {
+            2,
+            MessageType::ACCEPTED,
+            Result::NONE,
+            Command::STATUS
+        },
+        {
+            3,
+            MessageType::COMPLETED,
+            Result::SUCCESS,
+            Command::STATUS
+        },
+        {
+            4,
+            MessageType::FAILED,
+            Result::INTERNAL_ERROR,
+            Command::STATUS
+        },
+        {
+            5,
+            MessageType::REJECTED,
+            Result::INVALID_REQUEST,
+            Command::NONE
+        },
+        {
+            6,
+            MessageType::REJECTED,
+            Result::INVALID_STATE,
+            Command::STATUS
+        }
+    }};
+
+    for (const auto& original : messages) {
+        std::array<uint8_t, 16> output{};
+        output.fill(0xAA);
+
+        CHECK(messaging::valid(original));
+
+        const int length = serialize_payload(
+            original, output
+        );
+
+        CHECK(length == 7);
+
+        Message decoded{};
+
+        CHECK(deserialize_payload(
+            std::span<const uint8_t>(output).first(
+                static_cast<size_t>(length)
+            ),
+            decoded
+        ));
+
+        check_equal(decoded, original);
+
+        for (size_t i = static_cast<size_t>(length);
+             i < output.size(); ++i) {
+            CHECK(output[i] == 0xAA);
+        }
+    }
+}
+
+// ============================================================
+// Message failure tests
+// ============================================================
+
+static void test_message_serialize_failure()
+{
+    std::array<uint8_t, messaging::MESSAGE_PAYLOAD_SIZE> output{};
+    output.fill(0xAA);
+
+    const auto original = output;
+
+    // Insufficient capacity.
+    CHECK(serialize_payload(
+        MESSAGE_SAMPLE,
+        std::span<uint8_t>(output).first(6)
+    ) == -ENOSPC);
+
+    CHECK(output == original);
+
+    // Invalid type/result combination.
+    Message invalid = MESSAGE_SAMPLE;
+    invalid.result = Result::NONE;
+
+    CHECK(serialize_payload(invalid, output) == -EINVAL);
+    CHECK(output == original);
+
+    // Unknown message type.
+    invalid = MESSAGE_SAMPLE;
+    invalid.type = static_cast<MessageType>(0xFF);
+
+    CHECK(serialize_payload(invalid, output) == -EINVAL);
+    CHECK(output == original);
+
+    // Unknown command.
+    invalid = MESSAGE_SAMPLE;
+    invalid.command = static_cast<Command>(0xFF);
+
+    CHECK(serialize_payload(invalid, output) == -EINVAL);
+    CHECK(output == original);
+}
+
+static void test_message_deserialize_failure()
+{
+    Message message = MESSAGE_SAMPLE;
+    message.request_id = 999;
+
+    const Message original = message;
+
+    // Truncated input.
+    CHECK(!deserialize_payload(
+        std::span<const uint8_t>(MESSAGE_EXPECTED).first(6),
+        message
+    ));
+
+    check_equal(message, original);
+
+    // Unexpected trailing bytes.
+    std::array<uint8_t, 8> oversized{};
+
+    CHECK(!deserialize_payload(oversized, message));
+
+    check_equal(message, original);
+
+    // Unknown message type.
+    auto invalid = MESSAGE_EXPECTED;
+    invalid[4] = 0xFF;
+
+    CHECK(!deserialize_payload(invalid, message));
+
+    check_equal(message, original);
+
+    // Invalid type/result combination.
+    invalid = MESSAGE_EXPECTED;
+    invalid[5] = static_cast<uint8_t>(Result::NONE);
+
+    CHECK(!deserialize_payload(invalid, message));
+
+    check_equal(message, original);
+
+    // Unknown result.
+    invalid = MESSAGE_EXPECTED;
+    invalid[5] = 0xFF;
+
+    CHECK(!deserialize_payload(invalid, message));
+
+    check_equal(message, original);
+
+    // Unknown command.
+    invalid = MESSAGE_EXPECTED;
+    invalid[6] = 0xFF;
+
+    CHECK(!deserialize_payload(invalid, message));
+
+    check_equal(message, original);
+}
 
 // ============================================================
 // Test runner
@@ -526,7 +737,18 @@ int main()
     run_test("sensors_serialize_failure", test_sensors_serialize_failure);
     run_test("sensors_deserialize_failure", test_sensors_deserialize_failure);
 
-    std::printf("\nAll 11 payload tests passed.\n");
+    // Message known-answer tests
+    run_test("message_serialize_known_answer", test_message_serialize_known_answer);
+    run_test("message_deserialize_known_answer", test_message_deserialize_known_answer);
+
+    // Message round-trip tests
+    run_test("message_round_trip", test_message_round_trip);
+
+    // Message failure tests
+    run_test("message_serialize_failure", test_message_serialize_failure);
+    run_test("message_deserialize_failure", test_message_deserialize_failure);
+
+    std::printf("\nAll 16 payload tests passed.\n");
 
     return 0;
 }

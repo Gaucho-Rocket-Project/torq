@@ -28,4 +28,23 @@ bool valid(const LoadCell& s)
            (!(s.flags & LOAD_RAW_VALID) || s.error == 0);
 }
 
+bool valid(const Message& message)
+{
+    if (!valid_combination(message.type, message.result)) {
+        return false;
+    }
+
+    switch (message.command) {
+    case Command::NONE:
+    case Command::START_LOGGING:
+    case Command::STOP_LOGGING:
+    case Command::EJECT_SD:
+    case Command::STATUS:
+        return true;
+
+    default:
+        return false;
+    }
+}
+
 } // namespace messaging

@@ -224,4 +224,70 @@ bool deserialize_payload(
     return true;
 }
 
+// ============================================================
+// Message payload codec
+// ============================================================
+
+int serialize_payload(
+    const Message& message,
+    std::span<uint8_t> output
+)
+{
+    if (!valid(message)) {
+        return -EINVAL;
+    }
+
+    if (output.size() < MESSAGE_PAYLOAD_SIZE) {
+        return -ENOSPC;
+    }
+
+    protocol::BinaryWriter writer(output);
+
+    if (!writer.write(message.request_id) ||
+        !writer.write(static_cast<uint8_t>(message.type)) ||
+        !writer.write(static_cast<uint8_t>(message.result)) ||
+        !writer.write(static_cast<uint8_t>(message.command))) {
+        return -ENOSPC;
+    }
+
+    return static_cast<int>(writer.size());
+}
+
+bool deserialize_payload(
+    std::span<const uint8_t> input,
+    Message& message
+)
+{
+    if (input.size() != MESSAGE_PAYLOAD_SIZE) {
+        return false;
+    }
+
+    protocol::BinaryReader reader(input);
+
+    Message candidate{};
+
+    uint8_t type{};
+    uint8_t result{};
+    uint8_t command{};
+
+    if (!reader.read(candidate.request_id) ||
+        !reader.read(type) ||
+        !reader.read(result) ||
+        !reader.read(command)) {
+        return false;
+    }
+
+    candidate.type = static_cast<MessageType>(type);
+    candidate.result = static_cast<Result>(result);
+    candidate.command = static_cast<Command>(command);
+
+    if (!valid(candidate)) {
+        return false;
+    }
+
+    message = candidate;
+
+    return true;
+}
+
 } // namespace messaging
