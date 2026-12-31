@@ -6,6 +6,8 @@
 #include <cstring>
 #include <limits>
 #include <array>
+#include <algorithm>
+#include <span>
 
 using protocol::BinaryWriter;
 using protocol::BinaryReader;
@@ -605,6 +607,332 @@ static void test_reader_subspan()
 }
 
 // ============================================================
+// Byte-span writer tests
+// ============================================================
+
+static void test_write_bytes()
+{
+    std::array<uint8_t, 8> storage{};
+
+    constexpr std::array<uint8_t, 3> input{
+        0xAB, 0x00, 0xCD
+    };
+
+    BinaryWriter writer(storage);
+
+    CHECK(writer.write_bytes(input));
+    CHECK(writer.good());
+    CHECK(writer.size() == 3);
+    CHECK(writer.remaining() == 5);
+
+    CHECK(storage[0] == 0xAB);
+    CHECK(storage[1] == 0x00);
+    CHECK(storage[2] == 0xCD);
+}
+
+static void test_write_bytes_empty()
+{
+    std::array<uint8_t, 8> storage{};
+    BinaryWriter writer(storage);
+
+    CHECK(writer.write_bytes({}));
+    CHECK(writer.good());
+    CHECK(writer.size() == 0);
+}
+
+static void test_write_bytes_exact_capacity()
+{
+    std::array<uint8_t, 3> storage{};
+
+    constexpr std::array<uint8_t, 3> input{
+        0x11, 0x22, 0x33
+    };
+
+    BinaryWriter writer(storage);
+
+    CHECK(writer.write_bytes(input));
+    CHECK(writer.good());
+    CHECK(writer.remaining() == 0);
+    CHECK(storage == input);
+}
+
+static void test_write_bytes_overflow()
+{
+    std::array<uint8_t, 2> storage{
+        0xAA, 0xBB
+    };
+
+    constexpr std::array<uint8_t, 3> input{
+        0x11, 0x22, 0x33
+    };
+
+    const auto original = storage;
+
+    BinaryWriter writer(storage);
+
+    CHECK(!writer.write_bytes(input));
+    CHECK(!writer.good());
+    CHECK(writer.size() == 0);
+    CHECK(storage == original);
+}
+
+static void test_write_bytes_sticky_error()
+{
+    std::array<uint8_t, 1> storage{};
+
+    constexpr std::array<uint8_t, 2> input{
+        0x11, 0x22
+    };
+
+    BinaryWriter writer(storage);
+
+    CHECK(!writer.write_bytes(input));
+
+    CHECK(!writer.write_bytes(
+        std::span<const uint8_t>(input).first(1)
+    ));
+
+    CHECK(!writer.good());
+    CHECK(writer.size() == 0);
+}
+
+// ============================================================
+// Byte-span reader tests
+// ============================================================
+
+static void test_read_bytes()
+{
+    constexpr std::array<uint8_t, 4> input{
+        0xAB, 0x00, 0xCD, 0xEF
+    };
+
+    std::array<uint8_t, 3> output{};
+
+    BinaryReader reader(input);
+
+    CHECK(reader.read_bytes(output));
+    CHECK(reader.good());
+    CHECK(reader.position() == 3);
+    CHECK(reader.remaining() == 1);
+
+    CHECK(output[0] == 0xAB);
+    CHECK(output[1] == 0x00);
+    CHECK(output[2] == 0xCD);
+}
+
+static void test_read_bytes_empty()
+{
+    constexpr std::array<uint8_t, 2> input{
+        0x11, 0x22
+    };
+
+    BinaryReader reader(input);
+
+    CHECK(reader.read_bytes({}));
+    CHECK(reader.good());
+    CHECK(reader.position() == 0);
+    CHECK(reader.remaining() == 2);
+}
+
+static void test_read_bytes_exact_capacity()
+{
+    constexpr std::array<uint8_t, 3> input{
+        0x11, 0x22, 0x33
+    };
+
+    std::array<uint8_t, 3> output{};
+
+    BinaryReader reader(input);
+
+    CHECK(reader.read_bytes(output));
+    CHECK(reader.good());
+    CHECK(reader.remaining() == 0);
+    CHECK(output == input);
+}
+
+static void test_read_bytes_overflow()
+{
+    constexpr std::array<uint8_t, 2> input{
+        0x11, 0x22
+    };
+
+    std::array<uint8_t, 3> output{
+        0xAA, 0xBB, 0xCC
+    };
+
+    const auto original = output;
+
+    BinaryReader reader(input);
+
+    CHECK(!reader.read_bytes(output));
+    CHECK(!reader.good());
+    CHECK(reader.position() == 0);
+    CHECK(output == original);
+}
+
+static void test_read_bytes_sticky_error()
+{
+    constexpr std::array<uint8_t, 1> input{
+        0x11
+    };
+
+    std::array<uint8_t, 2> output{};
+
+    BinaryReader reader(input);
+
+    CHECK(!reader.read_bytes(output));
+
+    CHECK(!reader.read_bytes(
+        std::span<uint8_t>(output).first(1)
+    ));
+
+    CHECK(!reader.good());
+    CHECK(reader.position() == 0);
+}
+
+// ============================================================
+// Mixed serialization tests
+// ============================================================
+
+static void test_mixed_integer_and_bytes()
+{
+    constexpr std::array<uint8_t, 3> input{
+        0xAB, 0x00, 0xCD
+    };
+
+    std::array<uint8_t, 6> storage{};
+
+    BinaryWriter writer(storage);
+
+    CHECK(writer.write(uint16_t{0x1234}));
+    CHECK(writer.write_bytes(input));
+    CHECK(writer.write(uint8_t{0xEF}));
+
+    constexpr std::array<uint8_t, 6> expected{
+        0x34, 0x12, 0xAB, 0x00, 0xCD, 0xEF
+    };
+
+    CHECK(writer.good());
+    CHECK(writer.remaining() == 0);
+    CHECK(storage == expected);
+
+    BinaryReader reader(storage);
+
+    uint16_t first{};
+    uint8_t last{};
+    std::array<uint8_t, 3> output{};
+
+    CHECK(reader.read(first));
+    CHECK(reader.read_bytes(output));
+    CHECK(reader.read(last));
+
+    CHECK(first == 0x1234);
+    CHECK(output == input);
+    CHECK(last == 0xEF);
+
+    CHECK(reader.good());
+    CHECK(reader.remaining() == 0);
+}
+
+static void test_byte_span_buffer_guard()
+{
+    std::array<uint8_t, 5> storage{
+        0xAA, 0, 0, 0, 0xBB
+    };
+
+    constexpr std::array<uint8_t, 3> input{
+        0x11, 0x22, 0x33
+    };
+
+    BinaryWriter writer(
+        std::span<uint8_t>(storage).subspan(1, 3)
+    );
+
+    CHECK(writer.write_bytes(input));
+
+    CHECK(storage.front() == 0xAA);
+    CHECK(storage.back() == 0xBB);
+
+    CHECK(storage[1] == 0x11);
+    CHECK(storage[2] == 0x22);
+    CHECK(storage[3] == 0x33);
+}
+
+// ============================================================
+// Cross-operation error propagation tests
+// ============================================================
+
+static void test_integer_write_failure_blocks_bytes()
+{
+    std::array<uint8_t, 2> storage{};
+
+    constexpr std::array<uint8_t, 1> payload{0xAB};
+
+    BinaryWriter writer(storage);
+
+    CHECK(!writer.write(uint32_t{0x12345678}));
+    CHECK(!writer.good());
+    CHECK(!writer.write_bytes(payload));
+    CHECK(writer.size() == 0);
+    CHECK(writer.remaining() == storage.size());
+}
+
+static void test_bytes_write_failure_blocks_integer()
+{
+    std::array<uint8_t, 2> storage{};
+
+    constexpr std::array<uint8_t, 3> payload{
+        0x11, 0x22, 0x33
+    };
+
+    BinaryWriter writer(storage);
+
+    CHECK(!writer.write_bytes(payload));
+    CHECK(!writer.good());
+    CHECK(!writer.write(uint8_t{0xAB}));
+    CHECK(writer.size() == 0);
+    CHECK(writer.remaining() == storage.size());
+}
+
+static void test_integer_read_failure_blocks_bytes()
+{
+    constexpr std::array<uint8_t, 2> input{
+        0x11, 0x22
+    };
+
+    std::array<uint8_t, 1> output{0xAA};
+
+    BinaryReader reader(input);
+
+    uint32_t value = 0;
+
+    CHECK(!reader.read(value));
+    CHECK(!reader.good());
+    CHECK(!reader.read_bytes(output));
+    CHECK(reader.position() == 0);
+    CHECK(output[0] == 0xAA);
+}
+
+static void test_bytes_read_failure_blocks_integer()
+{
+    constexpr std::array<uint8_t, 2> input{
+        0x11, 0x22
+    };
+
+    std::array<uint8_t, 3> output{};
+
+    BinaryReader reader(input);
+
+    uint8_t value = 0xAA;
+
+    CHECK(!reader.read_bytes(output));
+    CHECK(!reader.good());
+    CHECK(!reader.read(value));
+    CHECK(reader.position() == 0);
+    CHECK(value == 0xAA);
+}
+
+// ============================================================
 // Test runner
 // ============================================================
 
@@ -656,15 +984,37 @@ int main()
     run_test("writer_written", test_writer_written);
     run_test("writer_written_empty", test_writer_written_empty);
     run_test("writer_written_after_failure", test_writer_written_after_failure);
-
     run_test("reader_unread", test_reader_unread);
     run_test("reader_unread_empty", test_reader_unread_empty);
     run_test("reader_unread_after_failure", test_reader_unread_after_failure);
-
     run_test("writer_subspan", test_writer_subspan);
     run_test("reader_subspan", test_reader_subspan);
 
-    std::printf("\nAll 34 serialization tests passed.\n");
+    // Byte-span writer tests
+    run_test("write_bytes", test_write_bytes);
+    run_test("write_bytes_empty", test_write_bytes_empty);
+    run_test("write_bytes_exact_capacity", test_write_bytes_exact_capacity);
+    run_test("write_bytes_overflow", test_write_bytes_overflow);
+    run_test("write_bytes_sticky_error", test_write_bytes_sticky_error);
+
+    // Byte-span reader tests
+    run_test("read_bytes", test_read_bytes);
+    run_test("read_bytes_empty", test_read_bytes_empty);
+    run_test("read_bytes_exact_capacity", test_read_bytes_exact_capacity);
+    run_test("read_bytes_overflow", test_read_bytes_overflow);
+    run_test("read_bytes_sticky_error", test_read_bytes_sticky_error);
+
+    // Mixed serialization tests
+    run_test("mixed_integer_and_bytes", test_mixed_integer_and_bytes);
+    run_test("byte_span_buffer_guard", test_byte_span_buffer_guard);
+
+    // Cross-operation error propagation tests
+    run_test("integer_write_failure_blocks_bytes", test_integer_write_failure_blocks_bytes);
+    run_test("bytes_write_failure_blocks_integer", test_bytes_write_failure_blocks_integer);
+    run_test("integer_read_failure_blocks_bytes", test_integer_read_failure_blocks_bytes);
+    run_test("bytes_read_failure_blocks_integer", test_bytes_read_failure_blocks_integer);
+
+    std::printf("\nAll 50 serialization tests passed.\n");
 
     return 0;
 }

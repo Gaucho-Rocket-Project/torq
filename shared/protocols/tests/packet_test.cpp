@@ -789,6 +789,86 @@ static void test_serialized_size_missing_payload()
 }
 
 // ============================================================
+// Packet API contract tests
+// ============================================================
+
+static void test_serialize_signature()
+{
+    using Expected = int (*)(
+        const PacketView&,
+        std::span<uint8_t>
+    );
+
+    static_assert(
+        std::is_same_v<
+            decltype(&protocol::serialize),
+            Expected
+        >
+    );
+}
+
+static void test_deserialize_signature()
+{
+    using Expected = bool (*)(
+        std::span<const uint8_t>,
+        PacketView&
+    );
+
+    static_assert(
+        std::is_same_v<
+            decltype(&protocol::deserialize),
+            Expected
+        >
+    );
+}
+
+// ============================================================
+// Exhaustive structural validation tests
+// ============================================================
+
+static void test_payload_length_combinations()
+{
+    constexpr std::array<uint8_t, 16> storage{};
+    const std::span<const uint8_t> bytes(storage);
+
+    for (size_t actual = 0; actual <= storage.size(); ++actual) {
+        for (size_t declared = 0; declared <= storage.size(); ++declared) {
+            const PacketView packet{
+                .header = {
+                    .payload_length = static_cast<uint16_t>(declared)
+                },
+                .payload = bytes.first(actual)
+            };
+
+            CHECK(valid(packet) == (actual == declared));
+        }
+    }
+}
+
+static void test_serialized_size_combinations()
+{
+    constexpr std::array<uint8_t, 16> storage{};
+    const std::span<const uint8_t> bytes(storage);
+
+    for (size_t actual = 0; actual <= storage.size(); ++actual) {
+        for (size_t declared = 0; declared <= storage.size(); ++declared) {
+            const PacketView packet{
+                .header = {
+                    .payload_length = static_cast<uint16_t>(declared)
+                },
+                .payload = bytes.first(actual)
+            };
+
+            const size_t expected = actual == declared
+                ? protocol::PACKET_HEADER_SIZE + actual
+                : 0;
+
+            CHECK(protocol::serialized_size(packet) == expected);
+        }
+    }
+}
+
+// ============================================================
 // Test runner
 // ============================================================
 
@@ -856,8 +936,14 @@ int main()
     run_test("serialized_size_invalid", test_serialized_size_invalid);
     run_test("serialized_size_maximum", test_serialized_size_maximum);
     run_test("serialized_size_missing_payload", test_serialized_size_missing_payload);
+    run_test("serialize_signature", test_serialize_signature);
+    run_test("deserialize_signature", test_deserialize_signature);
 
-    std::printf("\nAll 43 packet tests passed.\n");
+    // Exhaustive structural validation tests
+    run_test("payload_length_combinations", test_payload_length_combinations);
+    run_test("serialized_size_combinations", test_serialized_size_combinations);
+
+    std::printf("\nAll 47 packet tests passed.\n");
 
     return 0;
 }

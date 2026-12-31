@@ -37,6 +37,28 @@ struct PacketView {
  */
 [[nodiscard]] size_t serialized_size(const PacketView& packet) noexcept;
 
+/**
+ * @brief Serialize a packet into caller-owned storage.
+ *
+ * @return Number of serialized bytes on success,
+ *         negative errno on failure.
+ */
+[[nodiscard]] int serialize(
+    const PacketView& packet,
+    std::span<uint8_t> output
+);
+
+/**
+ * @brief Interpret a complete serialized packet.
+ *
+ * The returned payload references the input storage.
+ * Output remains unchanged on failure.
+ */
+[[nodiscard]] bool deserialize(
+    std::span<const uint8_t> input,
+    PacketView& packet
+);
+
 } // namespace protocol
 
 #endif // PROTOCOL_PACKET_HPP

@@ -6,6 +6,7 @@
 #include <type_traits>
 #include <limits>
 #include <span>
+#include <algorithm>
 
 namespace protocol {
 
@@ -48,6 +49,32 @@ public:
                 raw >>= 8;
             }
         }
+
+        return true;
+    }
+
+    /**
+     * @brief Append a sequence of bytes to the output buffer.
+     *
+     * Returns false if insufficient capacity is available.
+     * A failed operation does not advance the write position.
+     *
+     * Source and destination storage must not overlap.
+     */
+    bool write_bytes(std::span<const uint8_t> bytes)
+    {
+        if (!good_ || remaining() < bytes.size()) {
+            good_ = false;
+            return false;
+        }
+
+        std::copy(
+            bytes.begin(),
+            bytes.end(),
+            buffer_.begin() + position_
+        );
+
+        position_ += bytes.size();
 
         return true;
     }
@@ -122,6 +149,37 @@ public:
         }
 
         value = static_cast<T>(raw);
+
+        return true;
+    }
+
+    /**
+     * @brief Read a sequence of bytes into caller-owned storage.
+     *
+     * Returns false if insufficient input remains.
+     * A failed operation leaves the destination unchanged.
+     *
+     * Source and destination storage must not overlap.
+     */
+    bool read_bytes(std::span<uint8_t> output)
+    {
+        if (!good_ || remaining() < output.size()) {
+            good_ = false;
+            return false;
+        }
+
+        const auto bytes = buffer_.subspan(
+            position_,
+            output.size()
+        );
+
+        std::copy(
+            bytes.begin(),
+            bytes.end(),
+            output.begin()
+        );
+
+        position_ += output.size();
 
         return true;
     }
