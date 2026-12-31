@@ -1,9 +1,12 @@
 #include "packet.hpp"
 #include "util.hpp"
+#include "serialization.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <cstdio>
+#include <cerrno>
 #include <limits>
 #include <span>
 #include <type_traits>
@@ -12,6 +15,27 @@ using protocol::PacketHeader;
 using protocol::PacketView;
 using protocol::valid;
 using testing::run_test;
+
+// ============================================================
+// Serialization test fixtures
+// ============================================================
+
+static constexpr std::array<uint8_t, 3> SAMPLE_PAYLOAD{
+    0xAB, 0x00, 0xCD
+};
+
+static constexpr std::array<uint8_t, 7> SAMPLE_BYTES{
+    0x01,       // Version
+    0x02,       // Type
+    0x03, 0x00, // Payload length
+    0xAB, 0x00, 0xCD
+};
+
+static constexpr PacketHeader SAMPLE_HEADER{
+    .version = 1,
+    .type = 2,
+    .payload_length = 3
+};
 
 // ============================================================
 // Header tests
@@ -313,6 +337,458 @@ static void test_unrepresentable_payload()
 }
 
 // ============================================================
+// Packet size and length tests
+// ============================================================
+
+static void test_max_payload_constant()
+{
+    CHECK(
+        protocol::PACKET_MAX_PAYLOAD_SIZE ==
+        std::numeric_limits<uint16_t>::max()
+    );
+}
+
+static void test_header_field_widths()
+{
+    const PacketHeader header{};
+
+    CHECK(sizeof(header.version) == 1);
+    CHECK(sizeof(header.type) == 1);
+    CHECK(sizeof(header.payload_length) == 2);
+
+    CHECK(
+        sizeof(header.version) +
+        sizeof(header.type) +
+        sizeof(header.payload_length) ==
+        protocol::PACKET_HEADER_SIZE
+    );
+}
+
+static void test_maximum_header_values()
+{
+    const PacketHeader header{
+        .version = std::numeric_limits<uint8_t>::max(),
+        .type = std::numeric_limits<uint8_t>::max(),
+        .payload_length = std::numeric_limits<uint16_t>::max()
+    };
+
+    CHECK(header.version == 255);
+    CHECK(header.type == 255);
+    CHECK(header.payload_length == 65535);
+}
+
+// ============================================================
+// Structural validation independence
+// ============================================================
+
+static void test_version_independent_validation()
+{
+    PacketView packet{};
+
+    for (unsigned value = 0; value <= 255; ++value) {
+        packet.header.version =
+            static_cast<uint8_t>(value);
+
+        CHECK(valid(packet));
+    }
+}
+
+static void test_type_independent_validation()
+{
+    PacketView packet{};
+
+    for (unsigned value = 0; value <= 255; ++value) {
+        packet.header.type =
+            static_cast<uint8_t>(value);
+
+        CHECK(valid(packet));
+    }
+}
+
+static void test_validation_does_not_modify_packet()
+{
+    const std::array<uint8_t, 3> data{
+        0x11, 0x22, 0x33
+    };
+
+    const PacketView packet{
+        .header = {
+            .version = 1,
+            .type = 2,
+            .payload_length = 3
+        },
+        .payload = data
+    };
+
+    const PacketView original = packet;
+
+    CHECK(valid(packet));
+
+    CHECK(packet.header.version == original.header.version);
+    CHECK(packet.header.type == original.header.type);
+
+    CHECK(
+        packet.header.payload_length ==
+        original.header.payload_length
+    );
+
+    CHECK(packet.payload.data() == original.payload.data());
+    CHECK(packet.payload.size() == original.payload.size());
+}
+
+// ============================================================
+// Buffer and ownership tests
+// ============================================================
+
+static void test_binary_payload_contents()
+{
+    const std::array<uint8_t, 6> data{
+        0x00, 0xFF, 0x00, 0x7F, 0x80, 0x00
+    };
+
+    const PacketView packet{
+        .header = {
+            .payload_length =
+                static_cast<uint16_t>(data.size())
+        },
+        .payload = data
+    };
+
+    CHECK(valid(packet));
+
+    CHECK(std::equal(
+        packet.payload.begin(),
+        packet.payload.end(),
+        data.begin(),
+        data.end()
+    ));
+}
+
+static void test_payload_storage_boundaries()
+{
+    const std::array<uint8_t, 6> storage{
+        0xAA,
+        0x11, 0x22, 0x33, 0x44,
+        0xBB
+    };
+
+    const PacketView packet{
+        .header = {
+            .payload_length = 4
+        },
+        .payload =
+            std::span<const uint8_t>(storage).subspan(1, 4)
+    };
+
+    CHECK(valid(packet));
+
+    CHECK(packet.payload.size() == 4);
+    CHECK(packet.payload.front() == 0x11);
+    CHECK(packet.payload.back() == 0x44);
+
+    CHECK(storage.front() == 0xAA);
+    CHECK(storage.back() == 0xBB);
+}
+
+static void test_reassigned_payload()
+{
+    const std::array<uint8_t, 2> first{
+        0x11, 0x22
+    };
+
+    const std::array<uint8_t, 3> second{
+        0x33, 0x44, 0x55
+    };
+
+    PacketView packet{
+        .header = {
+            .payload_length = 2
+        },
+        .payload = first
+    };
+
+    CHECK(valid(packet));
+
+    packet.payload = second;
+
+    CHECK(!valid(packet));
+
+    packet.header.payload_length = 3;
+
+    CHECK(valid(packet));
+    CHECK(packet.payload.data() == second.data());
+}
+
+static void test_independent_packet_views()
+{
+    const std::array<uint8_t, 4> storage{
+        0x11, 0x22, 0x33, 0x44
+    };
+
+    const std::span<const uint8_t> bytes(storage);
+
+    const PacketView first{
+        .header = {
+            .payload_length = 2
+        },
+        .payload = bytes.first(2)
+    };
+
+    const PacketView second{
+        .header = {
+            .payload_length = 2
+        },
+        .payload = bytes.last(2)
+    };
+
+    CHECK(valid(first));
+    CHECK(valid(second));
+
+    CHECK(first.payload[0] == 0x11);
+    CHECK(first.payload[1] == 0x22);
+
+    CHECK(second.payload[0] == 0x33);
+    CHECK(second.payload[1] == 0x44);
+}
+
+// ============================================================
+// Binary representation tests
+// ============================================================
+
+static void test_header_serialization_known_answer()
+{
+    std::array<uint8_t, 4> storage{};
+
+    protocol::BinaryWriter writer(storage);
+
+    CHECK(writer.write(SAMPLE_HEADER.version));
+    CHECK(writer.write(SAMPLE_HEADER.type));
+    CHECK(writer.write(SAMPLE_HEADER.payload_length));
+
+    CHECK(writer.good());
+    CHECK(writer.size() == 4);
+
+    constexpr std::array<uint8_t, 4> expected{
+        0x01, 0x02, 0x03, 0x00
+    };
+
+    CHECK(storage == expected);
+}
+
+static void test_header_deserialization_known_answer()
+{
+    constexpr std::array<uint8_t, 4> input{
+        0x01, 0x02, 0x03, 0x00
+    };
+
+    protocol::BinaryReader reader(input);
+
+    PacketHeader header{};
+
+    CHECK(reader.read(header.version));
+    CHECK(reader.read(header.type));
+    CHECK(reader.read(header.payload_length));
+
+    CHECK(reader.good());
+    CHECK(reader.remaining() == 0);
+
+    CHECK(header.version == 1);
+    CHECK(header.type == 2);
+    CHECK(header.payload_length == 3);
+}
+
+static void test_header_little_endian()
+{
+    std::array<uint8_t, 4> storage{};
+
+    protocol::BinaryWriter writer(storage);
+
+    CHECK(writer.write(uint8_t{0x12}));
+    CHECK(writer.write(uint8_t{0x34}));
+    CHECK(writer.write(uint16_t{0x5678}));
+
+    constexpr std::array<uint8_t, 4> expected{
+        0x12, 0x34, 0x78, 0x56
+    };
+
+    CHECK(storage == expected);
+}
+
+static void test_header_exact_capacity()
+{
+    std::array<
+        uint8_t,
+        protocol::PACKET_HEADER_SIZE
+    > storage{};
+
+    protocol::BinaryWriter writer(storage);
+
+    CHECK(writer.write(SAMPLE_HEADER.version));
+    CHECK(writer.write(SAMPLE_HEADER.type));
+    CHECK(writer.write(SAMPLE_HEADER.payload_length));
+
+    CHECK(writer.good());
+    CHECK(writer.remaining() == 0);
+    CHECK(writer.size() == protocol::PACKET_HEADER_SIZE);
+}
+
+static void test_header_insufficient_capacity()
+{
+    std::array<uint8_t, 3> storage{};
+
+    protocol::BinaryWriter writer(storage);
+
+    CHECK(writer.write(SAMPLE_HEADER.version));
+    CHECK(writer.write(SAMPLE_HEADER.type));
+
+    CHECK(!writer.write(SAMPLE_HEADER.payload_length));
+    CHECK(!writer.good());
+
+    CHECK(writer.size() == 2);
+}
+
+static void test_header_truncated_input()
+{
+    constexpr std::array<uint8_t, 3> input{
+        0x01, 0x02, 0x03
+    };
+
+    protocol::BinaryReader reader(input);
+
+    PacketHeader header{};
+
+    CHECK(reader.read(header.version));
+    CHECK(reader.read(header.type));
+
+    CHECK(!reader.read(header.payload_length));
+    CHECK(!reader.good());
+}
+
+static void test_header_buffer_guard()
+{
+    std::array<uint8_t, 6> storage{
+        0xAA,
+        0x00, 0x00, 0x00, 0x00,
+        0xBB
+    };
+
+    protocol::BinaryWriter writer(
+        std::span<uint8_t>(storage).subspan(1, 4)
+    );
+
+    CHECK(writer.write(SAMPLE_HEADER.version));
+    CHECK(writer.write(SAMPLE_HEADER.type));
+    CHECK(writer.write(SAMPLE_HEADER.payload_length));
+
+    CHECK(writer.good());
+
+    CHECK(storage.front() == 0xAA);
+    CHECK(storage.back() == 0xBB);
+
+    CHECK(storage[1] == 0x01);
+    CHECK(storage[2] == 0x02);
+    CHECK(storage[3] == 0x03);
+    CHECK(storage[4] == 0x00);
+}
+
+// ============================================================
+// Serialized size tests
+// ============================================================
+
+static void test_serialized_size_empty()
+{
+    const PacketView packet{};
+
+    CHECK(protocol::serialized_size(packet) == 4);
+}
+
+static void test_serialized_size_single_byte()
+{
+    constexpr std::array<uint8_t, 1> payload{
+        0xAB
+    };
+
+    const PacketView packet{
+        .header = {
+            .payload_length = 1
+        },
+        .payload = payload
+    };
+
+    CHECK(protocol::serialized_size(packet) == 5);
+}
+
+static void test_serialized_size_nonempty()
+{
+    constexpr std::array<uint8_t, 3> payload{
+        0xAB, 0x00, 0xCD
+    };
+
+    const PacketView packet{
+        .header = {
+            .version = 1,
+            .type = 2,
+            .payload_length = 3
+        },
+        .payload = payload
+    };
+
+    CHECK(protocol::serialized_size(packet) == 7);
+}
+
+static void test_serialized_size_invalid()
+{
+    constexpr std::array<uint8_t, 2> payload{
+        0x11, 0x22
+    };
+
+    const PacketView packet{
+        .header = {
+            .payload_length = 3
+        },
+        .payload = payload
+    };
+
+    CHECK(!valid(packet));
+    CHECK(protocol::serialized_size(packet) == 0);
+}
+
+static void test_serialized_size_maximum()
+{
+    static const std::array<
+        uint8_t,
+        protocol::PACKET_MAX_PAYLOAD_SIZE
+    > payload{};
+
+    const PacketView packet{
+        .header = {
+            .payload_length =
+                std::numeric_limits<uint16_t>::max()
+        },
+        .payload = payload
+    };
+
+    CHECK(valid(packet));
+
+    CHECK(
+        protocol::serialized_size(packet) ==
+        protocol::PACKET_HEADER_SIZE +
+        protocol::PACKET_MAX_PAYLOAD_SIZE
+    );
+}
+
+static void test_serialized_size_missing_payload()
+{
+    const PacketView packet{
+        .header = {
+            .payload_length = 10
+        }
+    };
+
+    CHECK(protocol::serialized_size(packet) == 0);
+}
+
+// ============================================================
 // Test runner
 // ============================================================
 
@@ -345,18 +821,43 @@ int main()
 
     // Length boundaries
     run_test("single_byte_payload", test_single_byte_payload);
+    run_test("maximum_representable_payload", test_maximum_representable_payload);
+    run_test("unrepresentable_payload", test_unrepresentable_payload);
 
-    run_test(
-        "maximum_representable_payload",
-        test_maximum_representable_payload
-    );
+    // Packet size and length
+    run_test("max_payload_constant", test_max_payload_constant);
+    run_test("header_field_widths", test_header_field_widths);
+    run_test("maximum_header_values", test_maximum_header_values);
 
-    run_test(
-        "unrepresentable_payload",
-        test_unrepresentable_payload
-    );
+    // Structural validation independence
+    run_test("version_independent_validation", test_version_independent_validation);
+    run_test("type_independent_validation", test_type_independent_validation);
+    run_test("validation_does_not_modify_packet", test_validation_does_not_modify_packet);
 
-    std::printf("\nAll 20 packet tests passed.\n");
+    // Buffer and ownership
+    run_test("binary_payload_contents", test_binary_payload_contents);
+    run_test("payload_storage_boundaries", test_payload_storage_boundaries);
+    run_test("reassigned_payload", test_reassigned_payload);
+    run_test("independent_packet_views", test_independent_packet_views);
+
+    // Binary representation
+    run_test("header_serialization_known_answer", test_header_serialization_known_answer);
+    run_test("header_deserialization_known_answer", test_header_deserialization_known_answer);
+    run_test("header_little_endian", test_header_little_endian);
+    run_test("header_exact_capacity", test_header_exact_capacity);
+    run_test("header_insufficient_capacity", test_header_insufficient_capacity);
+    run_test("header_truncated_input", test_header_truncated_input);
+    run_test("header_buffer_guard", test_header_buffer_guard);
+
+    // Serialized size
+    run_test("serialized_size_empty", test_serialized_size_empty);
+    run_test("serialized_size_single_byte", test_serialized_size_single_byte);
+    run_test("serialized_size_nonempty", test_serialized_size_nonempty);
+    run_test("serialized_size_invalid", test_serialized_size_invalid);
+    run_test("serialized_size_maximum", test_serialized_size_maximum);
+    run_test("serialized_size_missing_payload", test_serialized_size_missing_payload);
+
+    std::printf("\nAll 43 packet tests passed.\n");
 
     return 0;
 }
