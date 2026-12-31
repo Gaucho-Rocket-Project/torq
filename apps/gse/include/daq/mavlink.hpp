@@ -1,7 +1,10 @@
-#pragma once
-#include "sensor_protocol.hpp"
+#ifndef DAQ_MAVLINK_HPP
+#define DAQ_MAVLINK_HPP
+
+#include "sensors.hpp"
 #include <gse/mavlink.h>
 #include <string.h>
+
 namespace gse::daq {
 inline void pack_sensors(const messaging::Sensors& s, mavlink_message_t& message)
 {
@@ -42,3 +45,5 @@ inline void pack_load_cell(const messaging::LoadCell& s, mavlink_message_t& mess
 }
 
 }
+
+#endif // DAQ_MAVLINK_HPP
