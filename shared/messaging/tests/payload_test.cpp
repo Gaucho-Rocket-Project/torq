@@ -11,6 +11,7 @@
 #include <type_traits>
 
 using messaging::LoadCell;
+using messaging::Sensors;
 using messaging::PacketType;
 using messaging::serialize_payload;
 using messaging::deserialize_payload;
@@ -191,6 +192,290 @@ static void test_load_cell_deserialize_failure()
 }
 
 // ============================================================
+// Sensors test data
+// ============================================================
+
+static constexpr Sensors SENSOR_SAMPLE{
+    .sequence = 0x01020304,
+    .time_boot_ms = 1000,
+    .temperature_time_ms = 990,
+    .pressure_time_ms = 980,
+    .acceleration_time_ms = 970,
+
+    .temperature_mc = {1, -2, 3, -4},
+    .cold_junction_mc = {5, 6, 7, 8},
+    .pressure_ua = {9, 10, 11, 12},
+    .acceleration_mg = {-13, 14, -15},
+
+    .pressure_raw = {
+        0x1234, 0x5678, 0x9ABC, 0xDEF0
+    },
+
+    .acceleration_raw = {
+        -1, 0x1234, -32768
+    },
+
+    .tc_fault = {0, 1, 2, 3},
+
+    .tc_enabled_mask = 0x0F,
+    .tc_valid_mask = 0x05,
+    .cj_valid_mask = 0x0A,
+    .fault_valid_mask = 0x03,
+    .pressure_valid_mask = 0x0F,
+    .acceleration_flags = 0x03,
+    .logging = 1
+};
+
+static constexpr std::array<uint8_t, 105> SENSOR_EXPECTED{
+    // Sequence and timestamps.
+    0x04, 0x03, 0x02, 0x01,
+    0xE8, 0x03, 0x00, 0x00,
+    0xDE, 0x03, 0x00, 0x00,
+    0xD4, 0x03, 0x00, 0x00,
+    0xCA, 0x03, 0x00, 0x00,
+
+    // temperature_mc
+    0x01, 0x00, 0x00, 0x00,
+    0xFE, 0xFF, 0xFF, 0xFF,
+    0x03, 0x00, 0x00, 0x00,
+    0xFC, 0xFF, 0xFF, 0xFF,
+
+    // cold_junction_mc
+    0x05, 0x00, 0x00, 0x00,
+    0x06, 0x00, 0x00, 0x00,
+    0x07, 0x00, 0x00, 0x00,
+    0x08, 0x00, 0x00, 0x00,
+
+    // pressure_ua
+    0x09, 0x00, 0x00, 0x00,
+    0x0A, 0x00, 0x00, 0x00,
+    0x0B, 0x00, 0x00, 0x00,
+    0x0C, 0x00, 0x00, 0x00,
+
+    // acceleration_mg
+    0xF3, 0xFF, 0xFF, 0xFF,
+    0x0E, 0x00, 0x00, 0x00,
+    0xF1, 0xFF, 0xFF, 0xFF,
+
+    // pressure_raw
+    0x34, 0x12,
+    0x78, 0x56,
+    0xBC, 0x9A,
+    0xF0, 0xDE,
+
+    // acceleration_raw
+    0xFF, 0xFF,
+    0x34, 0x12,
+    0x00, 0x80,
+
+    // tc_fault
+    0x00, 0x01, 0x02, 0x03,
+
+    // Validity masks and logging.
+    0x0F,
+    0x05,
+    0x0A,
+    0x03,
+    0x0F,
+    0x03,
+    0x01
+};
+
+static void check_equal(
+    const Sensors& actual,
+    const Sensors& expected
+)
+{
+    CHECK(actual.sequence == expected.sequence);
+    CHECK(actual.time_boot_ms == expected.time_boot_ms);
+
+    CHECK(actual.temperature_time_ms ==
+          expected.temperature_time_ms);
+
+    CHECK(actual.pressure_time_ms ==
+          expected.pressure_time_ms);
+
+    CHECK(actual.acceleration_time_ms ==
+          expected.acceleration_time_ms);
+
+    for (size_t i = 0; i < 4; ++i) {
+        CHECK(actual.temperature_mc[i] ==
+              expected.temperature_mc[i]);
+
+        CHECK(actual.cold_junction_mc[i] ==
+              expected.cold_junction_mc[i]);
+
+        CHECK(actual.pressure_ua[i] ==
+              expected.pressure_ua[i]);
+
+        CHECK(actual.pressure_raw[i] ==
+              expected.pressure_raw[i]);
+
+        CHECK(actual.tc_fault[i] ==
+              expected.tc_fault[i]);
+    }
+
+    for (size_t i = 0; i < 3; ++i) {
+        CHECK(actual.acceleration_mg[i] ==
+              expected.acceleration_mg[i]);
+
+        CHECK(actual.acceleration_raw[i] ==
+              expected.acceleration_raw[i]);
+    }
+
+    CHECK(actual.tc_enabled_mask == expected.tc_enabled_mask);
+    CHECK(actual.tc_valid_mask == expected.tc_valid_mask);
+    CHECK(actual.cj_valid_mask == expected.cj_valid_mask);
+    CHECK(actual.fault_valid_mask == expected.fault_valid_mask);
+
+    CHECK(actual.pressure_valid_mask ==
+          expected.pressure_valid_mask);
+
+    CHECK(actual.acceleration_flags ==
+          expected.acceleration_flags);
+
+    CHECK(actual.logging == expected.logging);
+}
+
+// ============================================================
+// Sensors known-answer tests
+// ============================================================
+
+static void test_sensors_serialize_known_answer()
+{
+    std::array<uint8_t, messaging::SENSORS_PAYLOAD_SIZE> output{};
+
+    CHECK(messaging::valid(SENSOR_SAMPLE));
+
+    CHECK(messaging::SENSORS_PAYLOAD_SIZE ==
+          SENSOR_EXPECTED.size());
+
+    CHECK(serialize_payload(SENSOR_SAMPLE, output) == 105);
+
+    CHECK(output == SENSOR_EXPECTED);
+}
+
+static void test_sensors_deserialize_known_answer()
+{
+    Sensors sample{};
+
+    CHECK(deserialize_payload(SENSOR_EXPECTED, sample));
+
+    check_equal(sample, SENSOR_SAMPLE);
+}
+
+// ============================================================
+// Sensors round-trip tests
+// ============================================================
+
+static void test_sensors_round_trip()
+{
+    std::array<uint8_t, 128> output{};
+    output.fill(0xAA);
+
+    const int length = serialize_payload(
+        SENSOR_SAMPLE, output
+    );
+
+    CHECK(length == 105);
+
+    Sensors decoded{};
+
+    CHECK(deserialize_payload(
+        std::span<const uint8_t>(output).first(
+            static_cast<size_t>(length)
+        ),
+        decoded
+    ));
+
+    check_equal(decoded, SENSOR_SAMPLE);
+
+    // Unused output storage remains unchanged.
+    for (size_t i = static_cast<size_t>(length);
+         i < output.size(); ++i) {
+        CHECK(output[i] == 0xAA);
+    }
+}
+
+// ============================================================
+// Sensors failure tests
+// ============================================================
+
+static void test_sensors_serialize_failure()
+{
+    std::array<uint8_t, messaging::SENSORS_PAYLOAD_SIZE> output{};
+
+    output.fill(0xAA);
+
+    const auto original = output;
+
+    // Insufficient capacity.
+    CHECK(serialize_payload(
+        SENSOR_SAMPLE,
+        std::span<uint8_t>(output).first(
+            output.size() - 1
+        )
+    ) == -ENOSPC);
+
+    CHECK(output == original);
+
+    // Invalid logging state.
+    Sensors invalid = SENSOR_SAMPLE;
+    invalid.logging = 2;
+
+    CHECK(serialize_payload(invalid, output) == -EINVAL);
+    CHECK(output == original);
+
+    // Invalid thermocouple validity mask.
+    invalid = SENSOR_SAMPLE;
+    invalid.tc_enabled_mask = 0;
+
+    CHECK(serialize_payload(invalid, output) == -EINVAL);
+    CHECK(output == original);
+}
+
+static void test_sensors_deserialize_failure()
+{
+    Sensors sample = SENSOR_SAMPLE;
+    sample.sequence = 999;
+
+    const Sensors original = sample;
+
+    // Truncated input.
+    CHECK(!deserialize_payload(
+        std::span<const uint8_t>(SENSOR_EXPECTED).first(
+            SENSOR_EXPECTED.size() - 1
+        ),
+        sample
+    ));
+
+    check_equal(sample, original);
+
+    // Unexpected trailing bytes.
+    std::array<uint8_t, 106> oversized{};
+
+    CHECK(!deserialize_payload(oversized, sample));
+
+    check_equal(sample, original);
+
+    // Invalid logging state.
+    auto invalid = SENSOR_EXPECTED;
+    invalid.back() = 2;
+
+    CHECK(!deserialize_payload(invalid, sample));
+
+    check_equal(sample, original);
+
+    // Invalid thermocouple validity mask.
+    invalid = SENSOR_EXPECTED;
+    invalid[98] = 0;
+
+    CHECK(!deserialize_payload(invalid, sample));
+
+    check_equal(sample, original);
+}
+
+// ============================================================
 // Test runner
 // ============================================================
 
@@ -210,7 +495,38 @@ int main()
     run_test("load_cell_serialize_failure", test_load_cell_serialize_failure);
     run_test("load_cell_deserialize_failure", test_load_cell_deserialize_failure);
 
-    std::printf("\nAll 6 payload tests passed.\n");
+// ============================================================
+// Test runner
+// ============================================================
+
+int main()
+{
+    // Message catalog tests
+    run_test("catalog", test_catalog);
+
+    // Load cell known-answer tests
+    run_test("load_cell_serialize_known_answer", test_load_cell_serialize_known_answer);
+    run_test("load_cell_deserialize_known_answer", test_load_cell_deserialize_known_answer);
+
+    // Load cell round-trip tests
+    run_test("load_cell_round_trip", test_load_cell_round_trip);
+
+    // Load cell failure tests
+    run_test("load_cell_serialize_failure", test_load_cell_serialize_failure);
+    run_test("load_cell_deserialize_failure", test_load_cell_deserialize_failure);
+
+    // Sensors known-answer tests
+    run_test("sensors_serialize_known_answer", test_sensors_serialize_known_answer);
+    run_test("sensors_deserialize_known_answer", test_sensors_deserialize_known_answer);
+
+    // Sensors round-trip tests
+    run_test("sensors_round_trip", test_sensors_round_trip);
+
+    // Sensors failure tests
+    run_test("sensors_serialize_failure", test_sensors_serialize_failure);
+    run_test("sensors_deserialize_failure", test_sensors_deserialize_failure);
+
+    std::printf("\nAll 11 payload tests passed.\n");
 
     return 0;
 }

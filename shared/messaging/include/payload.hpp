@@ -14,6 +14,7 @@ namespace messaging {
 // ============================================================
 
 inline constexpr size_t LOAD_CELL_PAYLOAD_SIZE = 29;
+inline constexpr size_t SENSORS_PAYLOAD_SIZE = 105;
 
 // ============================================================
 // Load cell payload codec
@@ -41,6 +42,34 @@ inline constexpr size_t LOAD_CELL_PAYLOAD_SIZE = 29;
 [[nodiscard]] bool deserialize_payload(
     std::span<const uint8_t> input,
     LoadCell& sample
+);
+
+// ============================================================
+// Sensors payload codec
+// ============================================================
+
+/**
+ * @brief Serialize a sensor sample.
+ *
+ * Output remains unchanged on validation or capacity failure.
+ *
+ * @return Serialized byte count on success,
+ *         negative errno on failure.
+ */
+[[nodiscard]] int serialize_payload(
+    const Sensors& sample,
+    std::span<uint8_t> output
+);
+
+/**
+ * @brief Deserialize and validate a sensor sample.
+ *
+ * Input must contain exactly one complete payload.
+ * Output remains unchanged on failure.
+ */
+[[nodiscard]] bool deserialize_payload(
+    std::span<const uint8_t> input,
+    Sensors& sample
 );
 
 } // namespace messaging
