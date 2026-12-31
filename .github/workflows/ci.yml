@@ -1,0 +1,70 @@
+name: TORQ CI
+
+on:
+  pull_request:
+    branches:
+      - main
+
+  push:
+    branches:
+      - main
+      - daq_connection
+
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  native-tests:
+    name: Shared Library Verification
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          persist-credentials: false
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential \
+            cmake \
+            ninja-build
+
+      - name: Configure protocol library tests
+        run: |
+          cmake \
+            -S shared/protocols/tests \
+            -B build/protocol_tests \
+            -G Ninja \
+            -DCMAKE_BUILD_TYPE=Debug
+
+      - name: Build protocol library tests
+        run: cmake --build build/protocol_tests
+
+      - name: Run protocol library tests
+        run: |
+          ctest \
+            --test-dir build/protocol_tests \
+            --output-on-failure
+
+      - name: Configure messaging library tests
+        run: |
+          cmake \
+            -S shared/messaging/tests \
+            -B build/messaging_tests \
+            -G Ninja \
+            -DCMAKE_BUILD_TYPE=Debug
+
+      - name: Build messaging library tests
+        run: cmake --build build/messaging_tests
+
+      - name: Run messaging library tests
+        run: |
+          ctest \
+            --test-dir build/messaging_tests \
+            --output-on-failure
