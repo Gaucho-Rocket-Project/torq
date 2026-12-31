@@ -1,7 +1,7 @@
 #ifndef APP_FSM_UART_HPP
 #define APP_FSM_UART_HPP
 
-#include "demo_protocol.hpp"
+#include "messages.hpp"
 #include <zephyr/kernel.h>
 
 class UART;

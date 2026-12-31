@@ -1,5 +1,5 @@
 #pragma once
-#include "demo_protocol.hpp"
+#include "messages.hpp"
 
 namespace gse::daq {
 enum class ControlStage : uint8_t { Queued, Accepted, Completed, Failed, Rejected, Timeout };

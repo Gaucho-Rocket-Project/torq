@@ -1,7 +1,7 @@
 #pragma once
 
-#include "demo_protocol.hpp"
-#include "sensor_protocol.hpp"
+#include "messages.hpp"
+#include "sensors.hpp"
 
 namespace gse::daq {
 
