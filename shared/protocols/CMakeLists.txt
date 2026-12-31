@@ -10,6 +10,7 @@ add_library(torq_protocols STATIC
     src/cobs.cpp
     src/crc.cpp
     src/packet.cpp
+    src/parser.cpp
 )
 
 target_include_directories(torq_protocols PUBLIC
