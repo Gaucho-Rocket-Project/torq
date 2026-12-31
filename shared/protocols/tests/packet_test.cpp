@@ -869,6 +869,437 @@ static void test_serialized_size_combinations()
 }
 
 // ============================================================
+// Packet codec known-answer tests
+// ============================================================
+
+static void test_packet_codec_serialize_known_answer()
+{
+    constexpr std::array<uint8_t, 3> payload{
+        0xAB, 0x00, 0xCD
+    };
+
+    const PacketView packet{
+        .header = {
+            .version = 1,
+            .type = 2,
+            .payload_length = 3
+        },
+        .payload = payload
+    };
+
+    std::array<uint8_t, 7> output{};
+
+    constexpr std::array<uint8_t, 7> expected{
+        0x01, 0x02, 0x03, 0x00,
+        0xAB, 0x00, 0xCD
+    };
+
+    CHECK(protocol::serialize(packet, output) == 7);
+    CHECK(output == expected);
+}
+
+static void test_packet_codec_deserialize_known_answer()
+{
+    constexpr std::array<uint8_t, 7> input{
+        0x01, 0x02, 0x03, 0x00,
+        0xAB, 0x00, 0xCD
+    };
+
+    PacketView packet{};
+
+    CHECK(protocol::deserialize(input, packet));
+
+    CHECK(packet.header.version == 1);
+    CHECK(packet.header.type == 2);
+    CHECK(packet.header.payload_length == 3);
+
+    CHECK(packet.payload.size() == 3);
+    CHECK(packet.payload[0] == 0xAB);
+    CHECK(packet.payload[1] == 0x00);
+    CHECK(packet.payload[2] == 0xCD);
+
+    // Verify zero-copy deserialization.
+    CHECK(packet.payload.data() == input.data() + 4);
+}
+
+// ============================================================
+// Packet codec round-trip tests
+// ============================================================
+
+static void test_packet_codec_round_trip()
+{
+    constexpr std::array<uint8_t, 5> payload{
+        0x00, 0x12, 0x34, 0xFF, 0x00
+    };
+
+    const PacketView original{
+        .header = {
+            .version = 1,
+            .type = 7,
+            .payload_length = 5
+        },
+        .payload = payload
+    };
+
+    std::array<uint8_t, 16> buffer{};
+    buffer.fill(0xAA);
+
+    const int length = protocol::serialize(original, buffer);
+
+    CHECK(length == 9);
+
+    PacketView decoded{};
+
+    CHECK(protocol::deserialize(
+        std::span<const uint8_t>(buffer).first(
+            static_cast<size_t>(length)
+        ),
+        decoded
+    ));
+
+    CHECK(decoded.header.version == original.header.version);
+    CHECK(decoded.header.type == original.header.type);
+    CHECK(decoded.header.payload_length ==
+          original.header.payload_length);
+
+    CHECK(std::equal(
+        decoded.payload.begin(),
+        decoded.payload.end(),
+        original.payload.begin(),
+        original.payload.end()
+    ));
+
+    // Unused output storage remains unchanged.
+    for (size_t i = static_cast<size_t>(length);
+         i < buffer.size(); ++i) {
+        CHECK(buffer[i] == 0xAA);
+    }
+}
+
+static void test_packet_codec_empty_payload()
+{
+    const PacketView original{
+        .header = {
+            .version = 1,
+            .type = 3,
+            .payload_length = 0
+        },
+        .payload = {}
+    };
+
+    std::array<uint8_t, 4> buffer{};
+
+    constexpr std::array<uint8_t, 4> expected{
+        0x01, 0x03, 0x00, 0x00
+    };
+
+    CHECK(protocol::serialize(original, buffer) == 4);
+    CHECK(buffer == expected);
+
+    PacketView decoded{};
+
+    CHECK(protocol::deserialize(buffer, decoded));
+
+    CHECK(decoded.header.version == 1);
+    CHECK(decoded.header.type == 3);
+    CHECK(decoded.header.payload_length == 0);
+    CHECK(decoded.payload.empty());
+}
+
+// ============================================================
+// Packet serialization failure tests
+// ============================================================
+
+static void test_packet_codec_invalid_packet()
+{
+    constexpr std::array<uint8_t, 2> payload{
+        0xAB, 0xCD
+    };
+
+    const PacketView packet{
+        .header = {
+            .version = 1,
+            .type = 2,
+            .payload_length = 3
+        },
+        .payload = payload
+    };
+
+    std::array<uint8_t, 8> output{};
+    output.fill(0xAA);
+
+    const auto original = output;
+
+    CHECK(protocol::serialize(packet, output) == -EINVAL);
+    CHECK(output == original);
+}
+
+static void test_packet_codec_insufficient_capacity()
+{
+    constexpr std::array<uint8_t, 3> payload{
+        0xAB, 0xCD, 0xEF
+    };
+
+    const PacketView packet{
+        .header = {
+            .version = 1,
+            .type = 2,
+            .payload_length = 3
+        },
+        .payload = payload
+    };
+
+    std::array<uint8_t, 6> output{};
+    output.fill(0xAA);
+
+    const auto original = output;
+
+    CHECK(protocol::serialize(packet, output) == -ENOSPC);
+    CHECK(output == original);
+}
+
+// ============================================================
+// Packet deserialization failure tests
+// ============================================================
+
+static void test_packet_codec_malformed_input()
+{
+    constexpr std::array<uint8_t, 3> truncated_header{
+        0x01, 0x02, 0x03
+    };
+
+    constexpr std::array<uint8_t, 6> truncated_payload{
+        0x01, 0x02, 0x03, 0x00,
+        0xAB, 0xCD
+    };
+
+    constexpr std::array<uint8_t, 8> trailing_bytes{
+        0x01, 0x02, 0x03, 0x00,
+        0xAB, 0xCD, 0xEF, 0xFF
+    };
+
+    PacketView packet{};
+
+    CHECK(!protocol::deserialize(truncated_header, packet));
+    CHECK(!protocol::deserialize(truncated_payload, packet));
+    CHECK(!protocol::deserialize(trailing_bytes, packet));
+    CHECK(!protocol::deserialize({}, packet));
+}
+
+static void test_packet_codec_failed_decode_unchanged()
+{
+    constexpr std::array<uint8_t, 2> payload{
+        0xAB, 0xCD
+    };
+
+    constexpr std::array<uint8_t, 5> invalid_input{
+        0x01, 0x02, 0x03, 0x00, 0xFF
+    };
+
+    PacketView packet{
+        .header = {
+            .version = 9,
+            .type = 8,
+            .payload_length = 2
+        },
+        .payload = payload
+    };
+
+    CHECK(!protocol::deserialize(invalid_input, packet));
+
+    CHECK(packet.header.version == 9);
+    CHECK(packet.header.type == 8);
+    CHECK(packet.header.payload_length == 2);
+
+    CHECK(packet.payload.size() == 2);
+    CHECK(packet.payload.data() == payload.data());
+    CHECK(packet.payload[0] == 0xAB);
+    CHECK(packet.payload[1] == 0xCD);
+}
+
+// ============================================================
+// Packet integrity known-answer tests
+// ============================================================
+
+static void test_checked_serialize_known_answer()
+{
+    constexpr std::array<uint8_t, 3> payload{
+        0xAB, 0x00, 0xCD
+    };
+
+    const PacketView packet{
+        .header = {
+            .version = 1,
+            .type = 2,
+            .payload_length = 3
+        },
+        .payload = payload
+    };
+
+    std::array<uint8_t, 9> output{};
+
+    constexpr std::array<uint8_t, 9> expected{
+        0x01, 0x02, 0x03, 0x00,
+        0xAB, 0x00, 0xCD,
+        0xB1, 0x69
+    };
+
+    CHECK(protocol::checked_serialized_size(packet) == 9);
+    CHECK(protocol::serialize_checked(packet, output) == 9);
+    CHECK(output == expected);
+}
+
+static void test_checked_deserialize_known_answer()
+{
+    constexpr std::array<uint8_t, 9> input{
+        0x01, 0x02, 0x03, 0x00,
+        0xAB, 0x00, 0xCD,
+        0xB1, 0x69
+    };
+
+    PacketView packet{};
+
+    CHECK(protocol::deserialize_checked(input, packet));
+
+    CHECK(packet.header.version == 1);
+    CHECK(packet.header.type == 2);
+    CHECK(packet.header.payload_length == 3);
+
+    CHECK(packet.payload.size() == 3);
+    CHECK(packet.payload[0] == 0xAB);
+    CHECK(packet.payload[1] == 0x00);
+    CHECK(packet.payload[2] == 0xCD);
+
+    CHECK(packet.payload.data() == input.data() + 4);
+}
+
+// ============================================================
+// Packet integrity round-trip tests
+// ============================================================
+
+static void test_checked_empty_payload()
+{
+    const PacketView original{
+        .header = {
+            .version = 1,
+            .type = 3,
+            .payload_length = 0
+        },
+        .payload = {}
+    };
+
+    std::array<uint8_t, 6> output{};
+
+    constexpr std::array<uint8_t, 6> expected{
+        0x01, 0x03, 0x00, 0x00,
+        0x24, 0xAB
+    };
+
+    CHECK(protocol::checked_serialized_size(original) == 6);
+    CHECK(protocol::serialize_checked(original, output) == 6);
+    CHECK(output == expected);
+
+    PacketView decoded{};
+
+    CHECK(protocol::deserialize_checked(output, decoded));
+
+    CHECK(decoded.header.version == 1);
+    CHECK(decoded.header.type == 3);
+    CHECK(decoded.header.payload_length == 0);
+    CHECK(decoded.payload.empty());
+}
+
+// ============================================================
+// Packet corruption detection tests
+// ============================================================
+
+static void test_checked_corrupted_packet()
+{
+    constexpr std::array<uint8_t, 9> original{
+        0x01, 0x02, 0x03, 0x00,
+        0xAB, 0x00, 0xCD,
+        0xB1, 0x69
+    };
+
+    PacketView decoded{};
+
+    CHECK(protocol::deserialize_checked(original, decoded));
+
+    // Corrupt one byte at each position.
+    // Covers header, payload, and CRC.
+    for (size_t i = 0; i < original.size(); ++i) {
+        auto corrupted = original;
+
+        corrupted[i] ^= 0x01;
+
+        CHECK(!protocol::deserialize_checked(
+            corrupted, decoded
+        ));
+
+        // Failed decoding preserves the previous packet.
+        CHECK(decoded.header.version == 1);
+        CHECK(decoded.header.type == 2);
+        CHECK(decoded.header.payload_length == 3);
+        CHECK(decoded.payload.data() == original.data() + 4);
+    }
+}
+
+// ============================================================
+// Packet integrity invalid input tests
+// ============================================================
+
+static void test_checked_serialization_failure()
+{
+    constexpr std::array<uint8_t, 3> payload{
+        0xAB, 0x00, 0xCD
+    };
+
+    PacketView packet{
+        .header = {
+            .version = 1,
+            .type = 2,
+            .payload_length = 3
+        },
+        .payload = payload
+    };
+
+    std::array<uint8_t, 8> output{};
+    output.fill(0xAA);
+
+    const auto original = output;
+
+    CHECK(protocol::serialize_checked(packet, output) == -ENOSPC);
+    CHECK(output == original);
+
+    packet.header.payload_length = 4;
+
+    CHECK(protocol::checked_serialized_size(packet) == 0);
+    CHECK(protocol::serialize_checked(packet, output) == -EINVAL);
+    CHECK(output == original);
+}
+
+static void test_checked_malformed_packet()
+{
+    // Declares three payload bytes but contains only two.
+    // CRC is valid for the actual serialized bytes.
+    constexpr std::array<uint8_t, 8> malformed{
+        0x01, 0x02, 0x03, 0x00,
+        0xAB, 0x00,
+        0x6B, 0x55
+    };
+
+    constexpr std::array<uint8_t, 5> truncated{
+        0x01, 0x02, 0x00, 0x00, 0xAA
+    };
+
+    PacketView packet{};
+
+    CHECK(!protocol::deserialize_checked(malformed, packet));
+    CHECK(!protocol::deserialize_checked(truncated, packet));
+    CHECK(!protocol::deserialize_checked({}, packet));
+}
+
+// ============================================================
 // Test runner
 // ============================================================
 
@@ -943,7 +1374,37 @@ int main()
     run_test("payload_length_combinations", test_payload_length_combinations);
     run_test("serialized_size_combinations", test_serialized_size_combinations);
 
-    std::printf("\nAll 47 packet tests passed.\n");
+    // Packet codec known-answer tests
+    run_test("packet_codec_serialize_known_answer", test_packet_codec_serialize_known_answer);
+    run_test("packet_codec_deserialize_known_answer", test_packet_codec_deserialize_known_answer);
+
+    // Packet codec round-trip tests
+    run_test("packet_codec_round_trip", test_packet_codec_round_trip);
+    run_test("packet_codec_empty_payload", test_packet_codec_empty_payload);
+
+    // Packet serialization failure tests
+    run_test("packet_codec_invalid_packet", test_packet_codec_invalid_packet);
+    run_test("packet_codec_insufficient_capacity", test_packet_codec_insufficient_capacity);
+
+    // Packet deserialization failure tests
+    run_test("packet_codec_malformed_input", test_packet_codec_malformed_input);
+    run_test("packet_codec_failed_decode_unchanged", test_packet_codec_failed_decode_unchanged);
+
+    // Packet integrity known-answer tests
+    run_test("checked_serialize_known_answer", test_checked_serialize_known_answer);
+    run_test("checked_deserialize_known_answer", test_checked_deserialize_known_answer);
+
+    // Packet integrity round-trip tests
+    run_test("checked_empty_payload", test_checked_empty_payload);
+
+    // Packet corruption detection tests
+    run_test("checked_corrupted_packet", test_checked_corrupted_packet);
+
+    // Packet integrity invalid input tests
+    run_test("checked_serialization_failure", test_checked_serialization_failure);
+    run_test("checked_malformed_packet", test_checked_malformed_packet);
+
+    std::printf("\nAll 61 packet tests passed.\n");
 
     return 0;
 }
