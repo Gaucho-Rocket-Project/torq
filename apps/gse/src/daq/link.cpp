@@ -193,7 +193,7 @@ int initialize()
         ret = uart_irq_callback_user_data_set(uart, uart_callback, nullptr);
         if (ret == 0) {
             // Avoid restarting at the same request ID after a GSE-only reboot.
-            client = Client(sys_rand32_get());
+            client.reset(sys_rand32_get());
             ready = true;
             uart_irq_rx_enable(uart);
             k_thread_create(&receiver_thread, receiver_stack,
@@ -208,7 +208,7 @@ int initialize()
 
 static int send_locked(messaging::Command command, uint32_t& request_id)
 {
-    char frame[128];
+    uint8_t frame[128]{};
     const bool retry = command != messaging::Command::STATUS && client.awaiting_reply();
     const int length = ready
         ? client.prepare(command, frame, sizeof(frame), request_id, k_uptime_get()) : -ENODEV;
@@ -219,7 +219,7 @@ static int send_locked(messaging::Command command, uint32_t& request_id)
         // Short command frames take only a few milliseconds at 115200 baud.
         // Serialize complete frames with RX bookkeeping and other shell callers.
         if (retry) {
-            uart_poll_out(uart, '\n'); // Resynchronize a partial previous request.
+            uart_poll_out(uart, 0x00); // Resynchronize a partial previous request.
         }
         for (int i = 0; i < length; ++i) {
             uart_poll_out(uart, frame[i]);
