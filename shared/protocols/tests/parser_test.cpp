@@ -4,6 +4,7 @@
 #include <array>
 #include <cstdint>
 #include <cstdio>
+#include <span>
 
 using protocol::StreamParser;
 using protocol::StreamResult;
@@ -51,7 +52,9 @@ static void test_single_frame()
     CHECK(parser.push(DELIMITER) == StreamResult::COMPLETE);
 
     CHECK(parser.complete());
-    CHECK(parser.frame().size() == 2);
+    CHECK(parser.size() == 3);
+    CHECK(parser.frame().size() == 3);
+    CHECK(parser.frame().back() == DELIMITER);
 }
 
 static void test_partial_frame()
@@ -79,10 +82,11 @@ static void test_frame_contents()
 
     const auto frame = parser.frame();
 
-    CHECK(frame.size() == 3);
+    CHECK(frame.size() == 4);
     CHECK(frame[0] == 0x11);
     CHECK(frame[1] == 0x22);
     CHECK(frame[2] == 0x33);
+    CHECK(frame[3] == DELIMITER);
 }
 
 static void test_empty_frame()
@@ -96,7 +100,7 @@ static void test_empty_frame()
     CHECK(parser.frame().empty());
 }
 
-static void test_delimiter_excluded()
+static void test_delimiter_included()
 {
     std::array<uint8_t, 8> storage{};
     StreamParser parser(storage, DELIMITER);
@@ -104,8 +108,10 @@ static void test_delimiter_excluded()
     CHECK(parser.push(0x12) == StreamResult::INCOMPLETE);
     CHECK(parser.push(DELIMITER) == StreamResult::COMPLETE);
 
-    CHECK(parser.frame().size() == 1);
+    CHECK(parser.size() == 2);
+    CHECK(parser.frame().size() == 2);
     CHECK(parser.frame()[0] == 0x12);
+    CHECK(parser.frame()[1] == DELIMITER);
 }
 
 // ============================================================
@@ -114,17 +120,19 @@ static void test_delimiter_excluded()
 
 static void test_exact_capacity()
 {
-    std::array<uint8_t, 3> storage{};
+    std::array<uint8_t, 4> storage{};
     StreamParser parser(storage, DELIMITER);
 
     CHECK(parser.push(0x01) == StreamResult::INCOMPLETE);
     CHECK(parser.push(0x02) == StreamResult::INCOMPLETE);
     CHECK(parser.push(0x03) == StreamResult::INCOMPLETE);
 
-    CHECK(parser.size() == parser.capacity());
+    CHECK(parser.size() == parser.capacity() - 1);
     CHECK(parser.push(DELIMITER) == StreamResult::COMPLETE);
 
+    CHECK(parser.size() == parser.capacity());
     CHECK(parser.frame().size() == storage.size());
+    CHECK(parser.frame().back() == DELIMITER);
 }
 
 static void test_capacity_exceeded()
@@ -140,7 +148,10 @@ static void test_capacity_exceeded()
     CHECK(parser.frame().empty());
 
     CHECK(parser.push(DELIMITER) == StreamResult::BUFFER_OVERFLOW);
+
+    CHECK(parser.size() == 0);
     CHECK(!parser.complete());
+    CHECK(parser.frame().empty());
 }
 
 static void test_capacity_guard()
@@ -164,6 +175,29 @@ static void test_capacity_guard()
     CHECK(storage.back() == 0xBB);
 }
 
+static void test_delimiter_capacity_exceeded()
+{
+    std::array<uint8_t, 2> storage{};
+    StreamParser parser(storage, DELIMITER);
+
+    CHECK(parser.push(0x11) == StreamResult::INCOMPLETE);
+    CHECK(parser.push(0x22) == StreamResult::INCOMPLETE);
+
+    CHECK(parser.push(DELIMITER) == StreamResult::BUFFER_OVERFLOW);
+
+    CHECK(parser.size() == 0);
+    CHECK(!parser.complete());
+    CHECK(parser.frame().empty());
+
+    // Verify recovery.
+    CHECK(parser.push(0x33) == StreamResult::INCOMPLETE);
+    CHECK(parser.push(DELIMITER) == StreamResult::COMPLETE);
+
+    CHECK(parser.frame().size() == 2);
+    CHECK(parser.frame()[0] == 0x33);
+    CHECK(parser.frame()[1] == DELIMITER);
+}
+
 // ============================================================
 // Memory ownership
 // ============================================================
@@ -177,6 +211,9 @@ static void test_caller_owned_storage()
     CHECK(parser.push(DELIMITER) == StreamResult::COMPLETE);
 
     CHECK(storage[0] == 0xAB);
+    CHECK(storage[1] == DELIMITER);
+
+    CHECK(parser.frame().size() == 2);
     CHECK(parser.frame().data() == storage.data());
 }
 
@@ -194,8 +231,17 @@ static void test_independent_instances()
     CHECK(parser_a.push(DELIMITER) == StreamResult::COMPLETE);
     CHECK(parser_b.push(DELIMITER) == StreamResult::COMPLETE);
 
+    CHECK(parser_a.frame().size() == 2);
+    CHECK(parser_b.frame().size() == 2);
+
     CHECK(parser_a.frame()[0] == 0x11);
     CHECK(parser_b.frame()[0] == 0x22);
+
+    CHECK(parser_a.frame()[1] == DELIMITER);
+    CHECK(parser_b.frame()[1] == DELIMITER);
+
+    CHECK(parser_a.frame().data() == storage_a.data());
+    CHECK(parser_b.frame().data() == storage_b.data());
 }
 
 // ============================================================
@@ -256,16 +302,17 @@ static void test_consecutive_frames()
     std::array<uint8_t, 8> storage{};
     StreamParser parser(storage, DELIMITER);
 
-    // First frame
+    // First frame.
     CHECK(parser.push(0x11) == StreamResult::INCOMPLETE);
     CHECK(parser.push(0x22) == StreamResult::INCOMPLETE);
     CHECK(parser.push(DELIMITER) == StreamResult::COMPLETE);
 
-    CHECK(parser.frame().size() == 2);
+    CHECK(parser.frame().size() == 3);
     CHECK(parser.frame()[0] == 0x11);
     CHECK(parser.frame()[1] == 0x22);
+    CHECK(parser.frame()[2] == DELIMITER);
 
-    // Second frame, without an explicit reset
+    // Second frame, without an explicit reset.
     CHECK(parser.push(0x33) == StreamResult::INCOMPLETE);
 
     CHECK(!parser.complete());
@@ -274,8 +321,9 @@ static void test_consecutive_frames()
 
     CHECK(parser.push(DELIMITER) == StreamResult::COMPLETE);
 
-    CHECK(parser.frame().size() == 1);
+    CHECK(parser.frame().size() == 2);
     CHECK(parser.frame()[0] == 0x33);
+    CHECK(parser.frame()[1] == DELIMITER);
 }
 
 static void test_consecutive_delimiters()
@@ -293,10 +341,12 @@ static void test_consecutive_delimiters()
     CHECK(parser.push(0x42) == StreamResult::INCOMPLETE);
     CHECK(parser.push(DELIMITER) == StreamResult::COMPLETE);
 
-    CHECK(parser.frame().size() == 1);
+    CHECK(parser.frame().size() == 2);
     CHECK(parser.frame()[0] == 0x42);
+    CHECK(parser.frame()[1] == DELIMITER);
 
     CHECK(parser.push(DELIMITER) == StreamResult::EMPTY);
+    CHECK(parser.size() == 0);
     CHECK(!parser.complete());
     CHECK(parser.frame().empty());
 }
@@ -325,9 +375,10 @@ static void test_overflow_recovery()
     CHECK(parser.push(0x33) == StreamResult::INCOMPLETE);
     CHECK(parser.push(DELIMITER) == StreamResult::COMPLETE);
 
-    CHECK(parser.frame().size() == 2);
+    CHECK(parser.frame().size() == 3);
     CHECK(parser.frame()[0] == 0x22);
     CHECK(parser.frame()[1] == 0x33);
+    CHECK(parser.frame()[2] == DELIMITER);
 }
 
 static void test_reset_during_overflow()
@@ -344,16 +395,17 @@ static void test_reset_during_overflow()
     parser.reset();
 
     CHECK(parser.size() == 0);
-    CHECK(!parser.complete());
     CHECK(parser.frame().empty());
+    CHECK(!parser.complete());
 
     CHECK(parser.push(DELIMITER) == StreamResult::EMPTY);
 
     CHECK(parser.push(0x44) == StreamResult::INCOMPLETE);
     CHECK(parser.push(DELIMITER) == StreamResult::COMPLETE);
 
-    CHECK(parser.frame().size() == 1);
+    CHECK(parser.frame().size() == 2);
     CHECK(parser.frame()[0] == 0x44);
+    CHECK(parser.frame()[1] == DELIMITER);
 }
 
 // ============================================================
@@ -406,9 +458,10 @@ static void test_configurable_delimiter()
         StreamResult::COMPLETE
     );
 
-    CHECK(parser.frame().size() == 2);
+    CHECK(parser.frame().size() == 3);
     CHECK(parser.frame()[0] == DELIMITER);
     CHECK(parser.frame()[1] == 0x42);
+    CHECK(parser.frame()[2] == alternate_delimiter);
 }
 
 // ============================================================
@@ -427,10 +480,11 @@ static void test_frame_view_invalidation()
     {
         const auto frame = parser.frame();
 
-        CHECK(frame.size() == 2);
+        CHECK(frame.size() == 3);
         CHECK(frame.data() == storage.data());
         CHECK(frame[0] == 0x11);
         CHECK(frame[1] == 0x22);
+        CHECK(frame[2] == DELIMITER);
     }
 
     // Beginning another frame invalidates the previous
@@ -443,8 +497,9 @@ static void test_frame_view_invalidation()
 
     CHECK(parser.push(DELIMITER) == StreamResult::COMPLETE);
 
-    CHECK(parser.frame().size() == 1);
+    CHECK(parser.frame().size() == 2);
     CHECK(parser.frame()[0] == 0x33);
+    CHECK(parser.frame()[1] == DELIMITER);
     CHECK(parser.frame().data() == storage.data());
 
     parser.reset();
@@ -468,12 +523,13 @@ int main()
     run_test("partial_frame", test_partial_frame);
     run_test("frame_contents", test_frame_contents);
     run_test("empty_frame", test_empty_frame);
-    run_test("delimiter_excluded", test_delimiter_excluded);
+    run_test("delimiter_included", test_delimiter_included);
 
     // Capacity
     run_test("exact_capacity", test_exact_capacity);
     run_test("capacity_exceeded", test_capacity_exceeded);
     run_test("capacity_guard", test_capacity_guard);
+    run_test("delimiter_capacity_exceeded", test_delimiter_capacity_exceeded);
 
     // Memory ownership
     run_test("caller_owned_storage", test_caller_owned_storage);
@@ -501,7 +557,7 @@ int main()
     // Frame view lifetime
     run_test("frame_view_invalidation", test_frame_view_invalidation);
 
-    std::printf("\nAll 22 stream parser tests passed.\n");
+    std::printf("\nAll 23 stream parser tests passed.\n");
 
     return 0;
 }

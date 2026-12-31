@@ -18,6 +18,7 @@ enum class StreamResult : uint8_t {
  * @brief Generic delimiter-based byte stream parser.
  *
  * Uses caller-owned storage and performs no dynamic allocation.
+ * Completed frames include their terminating delimiter.
  * Does not interpret or validate the contents of a frame.
  */
 class StreamParser {
@@ -38,27 +39,29 @@ public:
     /**
      * @brief Return the currently available complete frame.
      *
-     * The delimiter is not included in the returned view.
+     * The terminating delimiter is included.
      * Returns an empty span when no frame is available.
      */
     [[nodiscard]] std::span<const uint8_t> frame() const noexcept;
 
     /**
      * @brief Return the number of currently buffered bytes.
+     *
+     * Includes the delimiter when a frame is complete.
      */
     [[nodiscard]] std::size_t size() const noexcept;
 
     /**
      * @brief Return the maximum supported frame size.
+     *
+     * Capacity includes the terminating delimiter.
      */
-    [[nodiscard]]
-    std::size_t capacity() const noexcept;
+    [[nodiscard]] std::size_t capacity() const noexcept;
 
     /**
      * @brief Determine whether a complete frame is available.
      */
-    [[nodiscard]]
-    bool complete() const noexcept;
+    [[nodiscard]] bool complete() const noexcept;
 
     /**
      * @brief Clear all parser state.

@@ -27,6 +27,12 @@ StreamResult StreamParser::push(uint8_t byte) noexcept
             return StreamResult::EMPTY;
         }
 
+        if (length_ >= storage_.size()) {
+            reset();
+            return StreamResult::BUFFER_OVERFLOW;
+        }
+
+        storage_[length_++] = byte;
         complete_ = true;
 
         return StreamResult::COMPLETE;
