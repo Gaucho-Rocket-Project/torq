@@ -38,8 +38,8 @@ bool MavlinkService::sendMessage(const mavlink_message_t& message) {
 
 void MavlinkService::sendDaqReply(const gse::daq::ControlReply& reply) {
     static_assert(static_cast<uint8_t>(gse::daq::ControlStage::Completed) == DAQ_CONTROL_STAGE_COMPLETED);
-    static_assert(static_cast<uint8_t>(protocol::Command::EJECT_SD) == DAQ_CONTROL_ACTION_EJECT);
-    static_assert(static_cast<uint8_t>(protocol::Result::INTERNAL_ERROR) == DAQ_CONTROL_RESULT_INTERNAL_ERROR);
+    static_assert(static_cast<uint8_t>(messaging::Command::EJECT_SD) == DAQ_CONTROL_ACTION_EJECT);
+    static_assert(static_cast<uint8_t>(messaging::Result::INTERNAL_ERROR) == DAQ_CONTROL_RESULT_INTERNAL_ERROR);
     mavlink_message_t message{};
     mavlink_msg_daq_control_ack_pack(SYSTEM_ID, COMPONENT_ID, &message,
         reply.request_id, GROUND_SYSTEM_ID, GROUND_COMPONENT_ID,
@@ -172,7 +172,7 @@ void MavlinkService::handleMessage(const mavlink_message_t& message) {
         mavlink_msg_daq_control_decode(&message, &command);
         if (command.target_system != SYSTEM_ID || command.target_component != COMPONENT_ID) { break; }
         sendDaqReply(gse::daq::request_remote(command.request_id,
-            static_cast<protocol::Command>(command.action)));
+            static_cast<messaging::Command>(command.action)));
         break;
     }
 
@@ -285,7 +285,7 @@ void MavlinkService::run() {
         gse::daq::ControlReply reply;
         if (gse::daq::take_control_reply(reply)) { sendDaqReply(reply); }
 
-        protocol::Sensors sensors;
+        messaging::Sensors sensors;
         if (gse::daq::take_sensors(sensors)) {
             mavlink_message_t message{};
             gse::daq::pack_sensors(sensors, message);
@@ -295,7 +295,7 @@ void MavlinkService::run() {
             sensor_send_failed = !sent;
         }
 
-        protocol::LoadCell load;
+        messaging::LoadCell load;
         if (gse::daq::take_load_cell(load)) {
             mavlink_message_t message{};
             gse::daq::pack_load_cell(load, message);

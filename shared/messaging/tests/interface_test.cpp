@@ -5,9 +5,9 @@
 #include <cstdio>
 #include <type_traits>
 
-using protocol::Sensors;
-using protocol::LoadCell;
-using protocol::valid;
+using messaging::Sensors;
+using messaging::LoadCell;
+using messaging::valid;
 using testing::run_test;
 
 // ============================================================

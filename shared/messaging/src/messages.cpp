@@ -1,6 +1,6 @@
 #include "messages.hpp"
 
-namespace protocol {
+namespace messaging {
 
 const char* to_string(MessageType type)
 {
@@ -116,4 +116,4 @@ bool valid_combination(MessageType type, Result result)
     }
 }
 
-} // namespace protocol
+} // namespace messaging

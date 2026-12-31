@@ -1,6 +1,6 @@
 #include "interface.hpp"
 
-namespace protocol {
+namespace messaging {
 
 bool valid(const Sensors& s)
 {
@@ -28,4 +28,4 @@ bool valid(const LoadCell& s)
            (!(s.flags & LOAD_RAW_VALID) || s.error == 0);
 }
 
-} // namespace protocol
+} // namespace messaging

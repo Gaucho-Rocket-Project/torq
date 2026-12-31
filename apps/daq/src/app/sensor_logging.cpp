@@ -507,7 +507,7 @@ int stop()
     return 0;
 }
 
-int snapshot(protocol::Sensors& output, protocol::LoadCell* load_output)
+int snapshot(messaging::Sensors& output, messaging::LoadCell* load_output)
 {
     // Serialize idle sensor reads with start/stop. Running workers remain the
     // sole owners of sensor IO; snapshotting never drains their FIFO or SD queue.
@@ -580,7 +580,7 @@ int snapshot(protocol::Sensors& output, protocol::LoadCell* load_output)
         acceleration = latest_acceleration;
         k_spin_unlock(&sample_lock, key);
     }
-    protocol::Sensors s;
+    messaging::Sensors s;
     s.time_boot_ms = k_ticks_to_us_floor64(k_uptime_ticks()) / 1000;
     s.temperature_time_ms = temperature.uptime_ms;
     s.pressure_time_ms = pressure.uptime_ms;
@@ -608,15 +608,15 @@ int snapshot(protocol::Sensors& output, protocol::LoadCell* load_output)
                               (acceleration.acceleration_fifo_overrun ? 2 : 0);
     }
     if (load_output) {
-        protocol::LoadCell load;
+        messaging::LoadCell load;
         load.time_boot_ms = s.time_boot_ms;
         if (load_cell_driver && load_cell_driver->ready()) {
             load.sample_time_ms = static_cast<uint32_t>(load_cell.uptime_ms);
             load.raw = load_cell.load_cell_raw; load.input_uv = load_cell.load_cell_uv;
             load.force_mn = load_cell.load_cell_force_mn; load.error = load_cell.load_cell_error;
-            load.flags = protocol::LOAD_ENABLED | load_cell.load_cell_flags;
+            load.flags = messaging::LOAD_ENABLED | load_cell.load_cell_flags;
             if (static_cast<uint32_t>(load.time_boot_ms - load.sample_time_ms) > 3000) {
-                load.flags = protocol::LOAD_ENABLED; load.error = -ETIMEDOUT;
+                load.flags = messaging::LOAD_ENABLED; load.error = -ETIMEDOUT;
             }
         }
         *load_output = load;

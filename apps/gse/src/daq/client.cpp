@@ -5,14 +5,14 @@
 
 namespace gse::daq {
 
-int Client::prepare(protocol::Command command, char* output, size_t capacity,
+int Client::prepare(messaging::Command command, char* output, size_t capacity,
                     uint32_t& id, int64_t now_ms)
 {
-    using protocol::Command;
+    using messaging::Command;
     if (command == Command::STATUS) {
         const uint32_t status_id = status_pending_ ? status_id_ : next_id_;
-        const protocol::Message request{status_id, protocol::MessageType::REQUEST,
-                                        protocol::Result::NONE, command};
+        const messaging::Message request{status_id, messaging::MessageType::REQUEST,
+                                        messaging::Result::NONE, command};
         const int length = protocol::encode(request, output, capacity);
         if (length < 0) { return length; }
         if (!status_pending_) { ++next_id_; }
@@ -28,8 +28,8 @@ int Client::prepare(protocol::Command command, char* output, size_t capacity,
     if (pending_ && command != request_.command) {
         return -EBUSY;
     }
-    const protocol::Message request = pending_ ? request_ : protocol::Message{
-        next_id_, protocol::MessageType::REQUEST, protocol::Result::NONE, command};
+    const messaging::Message request = pending_ ? request_ : messaging::Message{
+        next_id_, messaging::MessageType::REQUEST, messaging::Result::NONE, command};
     const int length = protocol::encode(request, output, capacity);
     if (length < 0) {
         return length;
@@ -51,7 +51,7 @@ void Client::invalidate()
     discard_ = true;
 }
 
-Client::Received Client::receive(uint8_t byte, protocol::Message& message, int64_t now_ms)
+Client::Received Client::receive(uint8_t byte, messaging::Message& message, int64_t now_ms)
 {
     if (discard_) {
         if (byte == '\n') {
@@ -79,20 +79,20 @@ Client::Received Client::receive(uint8_t byte, protocol::Message& message, int64
         last_heartbeat_ms_ = now_ms;
         return Received::Heartbeat;
     }
-    protocol::LoadCell load;
+    messaging::LoadCell load;
     if (protocol::decode(frame_, length, load)) {
         load_cell_ = load;
         return Received::LoadCell;
     }
-    protocol::Sensors sensors;
+    messaging::Sensors sensors;
     if (protocol::decode(frame_, length, sensors)) {
         sensors_ = sensors;
         return Received::Sensors;
     }
-    protocol::Status status;
+    messaging::Status status;
     if (protocol::decode(frame_, length, status)) {
         if (!status_pending_ || status.request_id != status_id_) {
-            message = {status.request_id, protocol::MessageType::UNKNOWN, protocol::Result::NONE};
+            message = {status.request_id, messaging::MessageType::UNKNOWN, messaging::Result::NONE};
             return Received::Unmatched;
         }
         status_ = status;
@@ -100,13 +100,13 @@ Client::Received Client::receive(uint8_t byte, protocol::Message& message, int64
         return Received::Status;
     }
     if (!protocol::decode(frame_, length, message) ||
-        message.type == protocol::MessageType::REQUEST) {
+        message.type == messaging::MessageType::REQUEST) {
         return Received::Invalid;
     }
     if (!pending_ || message.request_id != request_.request_id) {
         return Received::Unmatched;
     }
-    if (message.type != protocol::MessageType::ACCEPTED) {
+    if (message.type != messaging::MessageType::ACCEPTED) {
         pending_ = false;
     }
     return Received::Reply;

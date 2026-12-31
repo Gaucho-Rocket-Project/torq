@@ -24,8 +24,8 @@ atomic_t rx_loss = ATOMIC_INIT(0);
 gse::daq::Client client;
 gse::daq::Control control;
 bool ready = false;
-protocol::Sensors latest_sensors{};
-protocol::LoadCell latest_load_cell{};
+messaging::Sensors latest_sensors{};
+messaging::LoadCell latest_load_cell{};
 bool load_cell_pending = false;
 int64_t load_cell_received_ms = 0;
 bool sensors_pending = false;
@@ -97,7 +97,7 @@ void receive_loop(void*, void*, void*)
         }
         uint8_t byte;
         for (unsigned i = 0; i < 256 && ring_buf_get(&rx_ring, &byte, 1) == 1; ++i) {
-            protocol::Message message{};
+            messaging::Message message{};
             const auto received = client.receive(byte, message, now_ms);
             using Received = gse::daq::Client::Received;
             if (received == Received::LoadCell) {
@@ -115,7 +115,7 @@ void receive_loop(void*, void*, void*)
             } else if (received == Received::Status) {
                 const auto& status = client.status();
                 log_heartbeat(now_ms);
-                LOG_INF("DAQ state: %s (last FSM error: %ld)", protocol::to_string(status.state),
+                LOG_INF("DAQ state: %s (last FSM error: %ld)", messaging::to_string(status.state),
                         static_cast<long>(status.error));
                 LOG_INF("DAQ SD: %s (last write error: %ld)",
                         status.sd_mounted ? "mounted" : "unmounted",
@@ -123,17 +123,17 @@ void receive_loop(void*, void*, void*)
                 LOG_INF("DAQ SD log folder: %s", status.folder[0] ? status.folder : "none");
             } else if (received == Received::Reply) {
                 control.receive(message);
-                if (message.type == protocol::MessageType::FAILED ||
-                    message.type == protocol::MessageType::REJECTED) {
+                if (message.type == messaging::MessageType::FAILED ||
+                    message.type == messaging::MessageType::REJECTED) {
                     LOG_WRN("DAQ RX: %lu,%s,%s", static_cast<unsigned long>(message.request_id),
-                            protocol::to_string(message.type), protocol::to_string(message.result));
+                            messaging::to_string(message.type), messaging::to_string(message.result));
                 } else {
                     LOG_INF("DAQ RX: %lu,%s,%s", static_cast<unsigned long>(message.request_id),
-                            protocol::to_string(message.type), protocol::to_string(message.result));
+                            messaging::to_string(message.type), messaging::to_string(message.result));
                 }
             } else if (received == Received::Unmatched) {
                 LOG_WRN("DAQ unmatched RX: %lu,%s,%s", static_cast<unsigned long>(message.request_id),
-                        protocol::to_string(message.type), protocol::to_string(message.result));
+                        messaging::to_string(message.type), messaging::to_string(message.result));
             } else if (received == Received::Invalid && now_ms >= next_invalid_log_ms) {
                 LOG_WRN("Invalid DAQ response frame");
                 next_invalid_log_ms = now_ms + 1000;
@@ -161,7 +161,7 @@ void receive_loop(void*, void*, void*)
 
 namespace gse::daq {
 
-bool take_load_cell(protocol::LoadCell& sample)
+bool take_load_cell(messaging::LoadCell& sample)
 {
     k_mutex_lock(&client_mutex, K_FOREVER);
     const bool available = load_cell_pending && k_uptime_get() - load_cell_received_ms <= 3000;
@@ -171,7 +171,7 @@ bool take_load_cell(protocol::LoadCell& sample)
     return available;
 }
 
-bool take_sensors(protocol::Sensors& sensors)
+bool take_sensors(messaging::Sensors& sensors)
 {
     k_mutex_lock(&client_mutex, K_FOREVER);
     const bool available = sensors_pending && k_uptime_get() - sensors_received_ms <= 3000;
@@ -206,13 +206,13 @@ int initialize()
     return ret;
 }
 
-static int send_locked(protocol::Command command, uint32_t& request_id)
+static int send_locked(messaging::Command command, uint32_t& request_id)
 {
     char frame[128];
-    const bool retry = command != protocol::Command::STATUS && client.awaiting_reply();
+    const bool retry = command != messaging::Command::STATUS && client.awaiting_reply();
     const int length = ready
         ? client.prepare(command, frame, sizeof(frame), request_id, k_uptime_get()) : -ENODEV;
-    if (command == protocol::Command::STATUS) {
+    if (command == messaging::Command::STATUS) {
         log_heartbeat(k_uptime_get());
     }
     if (length >= 0) {
@@ -225,21 +225,21 @@ static int send_locked(protocol::Command command, uint32_t& request_id)
             uart_poll_out(uart, frame[i]);
         }
         LOG_INF("DAQ TX: %lu,REQUEST,NONE,%s", static_cast<unsigned long>(request_id),
-                protocol::to_string(command));
+                messaging::to_string(command));
     }
     return length < 0 ? length : 0;
 }
 
-int send(protocol::Command command, uint32_t& request_id)
+int send(messaging::Command command, uint32_t& request_id)
 {
     k_mutex_lock(&client_mutex, K_FOREVER);
-    const int ret = control.pending() && command != protocol::Command::STATUS
+    const int ret = control.pending() && command != messaging::Command::STATUS
         ? -EBUSY : send_locked(command, request_id);
     k_mutex_unlock(&client_mutex);
     return ret;
 }
 
-ControlReply request_remote(uint32_t id, protocol::Command command)
+ControlReply request_remote(uint32_t id, messaging::Command command)
 {
     k_mutex_lock(&client_mutex, K_FOREVER);
     ControlReply reply;

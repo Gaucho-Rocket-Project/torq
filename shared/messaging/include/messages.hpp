@@ -3,7 +3,7 @@
 
 #include <cstdint>
 
-namespace protocol {
+namespace messaging {
 
 enum class MessageType : uint8_t {
     UNKNOWN = 0,
@@ -62,6 +62,6 @@ const char* to_string(DaqState state);
 
 bool valid_combination(MessageType type, Result result);
 
-} // namespace protocol
+} // namespace messaging
 
 #endif // PROTOCOL_MESSAGES_HPP

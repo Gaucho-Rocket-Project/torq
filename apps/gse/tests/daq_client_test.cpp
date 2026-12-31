@@ -7,12 +7,12 @@
 #include <string>
 
 using gse::daq::Client;
-using protocol::Command;
+using messaging::Command;
 using Received = Client::Received;
 
 static Received feed(Client& client, const char* text)
 {
-    protocol::Message message{};
+    messaging::Message message{};
     Received result = Received::None;
     for (; *text; ++text) {
         result = client.receive(static_cast<uint8_t>(*text), message);
@@ -87,7 +87,7 @@ int main()
 
     {
         Client monitor(100);
-        protocol::Message message{};
+        messaging::Message message{};
         assert(monitor.heartbeat_age(2000) == -1);
         for (char c : std::string("heartbeat\r\n")) {
             monitor.receive(c, message, 2000);
@@ -100,7 +100,7 @@ int main()
         assert(feed(monitor, "99,STATUS,IDLE,UNMOUNTED,NONE,0,0\n") == Received::Unmatched);
         assert(monitor.prepare(Command::STATUS, output, sizeof(output), id, 100) > 0 && id == 101);
         assert(feed(monitor, "101,STATUS,ERROR,UNMOUNTED,NONE,-5,-19\n") == Received::Status);
-        assert(monitor.status().state == protocol::DaqState::ERROR);
+        assert(monitor.status().state == messaging::DaqState::ERROR);
         assert(monitor.status().error == -5 && monitor.status().sd_error == -19);
         assert(monitor.awaiting_reply()); // Query must not complete START_LOGGING.
         assert(feed(monitor, "101,STATUS,IDLE,UNMOUNTED,NONE,0,0\n") == Received::Unmatched);

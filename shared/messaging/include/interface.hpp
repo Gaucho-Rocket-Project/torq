@@ -3,11 +3,11 @@
 
 #include "sensors.hpp"
 
-namespace protocol {
+namespace messaging {
 
 bool valid(const Sensors& sensors);
 bool valid(const LoadCell& sample);
 
-} // namespace protocol
+} // namespace messaging
 
 #endif // PROTOCOL_INTERFACE_HPP

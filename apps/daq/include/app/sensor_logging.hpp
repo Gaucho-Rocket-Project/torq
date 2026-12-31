@@ -2,7 +2,7 @@
 #define APP_SENSOR_LOGGING_H
 
 #include <stdint.h>
-#include "sensor_protocol.hpp"
+#include "sensors.hpp"
 
 class Thermocouples;
 class PressureTransducers;
@@ -22,6 +22,7 @@ inline constexpr uint32_t ACCELEROMETER_POLL_US = 1000;
  * @param thermocouples Thermocouple driver.
  * @param pressure Pressure transducer driver.
  * @param accelerometer Accelerometer driver.
+ * @param load_cell Optional load cell ADC driver.
  *
  * @return 0 on success, negative errno on failure.
  */
@@ -33,12 +34,19 @@ int initialize(
 );
 
 int start();
+
 // Waits for all active workers to terminate their current operation.
 int stop();
-bool active();
-// Live snapshot: reads at 1 Hz when stopped, uses worker caches while recording.
-int snapshot(protocol::Sensors& sensors, protocol::LoadCell* load_cell = nullptr);
 
-} // sensor_logging
+bool active();
+
+// Live snapshot: reads at 1 Hz when stopped,
+// uses worker caches while recording.
+int snapshot(
+    messaging::Sensors& sensors,
+    messaging::LoadCell* load_cell = nullptr
+);
+
+} // namespace sensor_logging
 
 #endif // APP_SENSOR_LOGGING_H

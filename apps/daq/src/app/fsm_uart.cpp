@@ -9,11 +9,11 @@
 
 LOG_MODULE_REGISTER(fsm_uart, LOG_LEVEL_INF);
 
-using protocol::Command;
-using protocol::MessageType;
-using protocol::Result;
+using messaging::Command;
+using messaging::MessageType;
+using messaging::Result;
 
-void FsmUart::reply(const protocol::Message& message)
+void FsmUart::reply(const messaging::Message& message)
 {
     char buffer[128];
     send_frame(buffer, protocol::encode(message, buffer, sizeof(buffer)));
@@ -33,14 +33,14 @@ void FsmUart::send_frame(const char* buffer, int ret)
 
 void FsmUart::reply_status(uint32_t id)
 {
-    protocol::Status status;
+    messaging::Status status;
     status.request_id = id;
     switch (fsm_.state()) {
-    case FSM::State::IDLE: status.state = protocol::DaqState::IDLE; break;
-    case FSM::State::LOGGING: status.state = protocol::DaqState::LOGGING; break;
-    case FSM::State::STOPPING: status.state = protocol::DaqState::STOPPING; break;
-    case FSM::State::ERROR: status.state = protocol::DaqState::ERROR; break;
-    case FSM::State::EJECTED: status.state = protocol::DaqState::EJECTED; break;
+    case FSM::State::IDLE: status.state = messaging::DaqState::IDLE; break;
+    case FSM::State::LOGGING: status.state = messaging::DaqState::LOGGING; break;
+    case FSM::State::STOPPING: status.state = messaging::DaqState::STOPPING; break;
+    case FSM::State::ERROR: status.state = messaging::DaqState::ERROR; break;
+    case FSM::State::EJECTED: status.state = messaging::DaqState::EJECTED; break;
     }
     const auto sd = storage::SDCard::instance().status();
     status.sd_mounted = sd.mounted;
@@ -52,7 +52,7 @@ void FsmUart::reply_status(uint32_t id)
     send_frame(buffer, protocol::encode(status, buffer, sizeof(buffer)));
 }
 
-void FsmUart::handle(const protocol::Message& message)
+void FsmUart::handle(const messaging::Message& message)
 {
     // Responses are not commands; do not create reply loops with the peer.
     if (message.type != MessageType::REQUEST) {
@@ -168,7 +168,7 @@ void FsmUart::poll()
         if (byte != '\n') {
             continue;
         }
-        protocol::Message message{};
+        messaging::Message message{};
         const bool valid = protocol::decode(frame_, length_, message);
         length_ = 0;
         if (valid) {

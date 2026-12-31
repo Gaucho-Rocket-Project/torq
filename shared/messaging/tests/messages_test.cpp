@@ -6,13 +6,13 @@
 #include <cstring>
 #include <type_traits>
 
-using protocol::Message;
-using protocol::Status;
-using protocol::MessageType;
-using protocol::Result;
-using protocol::Command;
-using protocol::DaqState;
-using protocol::to_string;
+using messaging::Message;
+using messaging::Status;
+using messaging::MessageType;
+using messaging::Result;
+using messaging::Command;
+using messaging::DaqState;
+using messaging::to_string;
 using testing::run_test;
 
 static void test_default_message()

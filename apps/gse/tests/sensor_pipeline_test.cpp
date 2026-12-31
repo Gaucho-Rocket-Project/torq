@@ -7,7 +7,7 @@
 
 int main()
 {
-    protocol::Sensors input;
+    messaging::Sensors input;
     input.sequence = UINT32_MAX; input.time_boot_ms = 12345;
     input.temperature_time_ms = 12300; input.pressure_time_ms = 12344;
     input.acceleration_time_ms = 12340;
@@ -27,7 +27,7 @@ int main()
     assert(length == 221);
     assert(protocol::encode(input, frame, length) == -ENOSPC);
     assert(protocol::encode(input, frame, sizeof(frame)) == length);
-    protocol::Sensors decoded;
+    messaging::Sensors decoded;
     assert(protocol::decode(frame, length, decoded));
     assert(decoded.sequence == input.sequence && decoded.temperature_mc[0] == -100000);
     assert(decoded.acceleration_raw[0] == -32768 && decoded.tc_fault[3] == 0x41);
@@ -39,8 +39,8 @@ int main()
 
     gse::daq::Client client(42);
     char command[128]; uint32_t id;
-    assert(client.prepare(protocol::Command::START_LOGGING, command, sizeof(command), id, 0) > 0);
-    protocol::Message reply{};
+    assert(client.prepare(messaging::Command::START_LOGGING, command, sizeof(command), id, 0) > 0);
+    messaging::Message reply{};
     for (int i = 0; i < length; ++i) {
         const auto received = client.receive(frame[i], reply, 1000);
         assert(received == (i == length - 1 ? gse::daq::Client::Received::Sensors : gse::daq::Client::Received::None));
@@ -71,14 +71,14 @@ int main()
     assert(!client.awaiting_reply());
     input.tc_enabled_mask = 0;
     assert(protocol::encode(input, frame, sizeof(frame)) == -EINVAL);
-    protocol::LoadCell load;
+    messaging::LoadCell load;
     load.sequence = UINT32_MAX; load.time_boot_ms = 12345; load.sample_time_ms = 12340;
     load.raw = -123456; load.input_uv = -73585; load.force_mn = -10000;
-    load.flags = protocol::LOAD_ENABLED | protocol::LOAD_RAW_VALID | protocol::LOAD_FORCE_VALID;
+    load.flags = messaging::LOAD_ENABLED | messaging::LOAD_RAW_VALID | messaging::LOAD_FORCE_VALID;
     const int loadLength = protocol::encode(load, frame, sizeof(frame));
     assert(loadLength == 69);
     assert(protocol::encode(load, frame, loadLength) == -ENOSPC);
-    protocol::LoadCell readback;
+    messaging::LoadCell readback;
     assert(protocol::decode(frame, loadLength, readback));
     assert(readback.raw == load.raw && readback.force_mn == load.force_mn);
     frame[20] ^= 1;
@@ -86,7 +86,7 @@ int main()
     assert(readback.raw == load.raw);
     assert(protocol::encode(load, frame, sizeof(frame)) == loadLength);
     assert(!protocol::decode(frame, loadLength - 2, readback));
-    assert(client.prepare(protocol::Command::STOP_LOGGING, command, sizeof(command), id, 1000) > 0);
+    assert(client.prepare(messaging::Command::STOP_LOGGING, command, sizeof(command), id, 1000) > 0);
     for (int i = 0; i < loadLength; ++i) {
         const auto received = client.receive(frame[i], reply, 1100);
         assert(received == (i == loadLength - 1 ? gse::daq::Client::Received::LoadCell : gse::daq::Client::Received::None));
@@ -105,11 +105,11 @@ int main()
     assert(groundLoad.sample_time_ms == load.sample_time_ms && groundLoad.raw == load.raw);
     assert(groundLoad.input_uv == load.input_uv && groundLoad.force_mn == load.force_mn);
     assert(groundLoad.flags == load.flags && groundLoad.error == 0);
-    load.flags |= protocol::LOAD_SATURATED;
+    load.flags |= messaging::LOAD_SATURATED;
     assert(protocol::encode(load, frame, sizeof(frame)) == -EINVAL); // saturated force is never valid
-    load.flags = protocol::LOAD_RAW_VALID;
+    load.flags = messaging::LOAD_RAW_VALID;
     assert(!protocol::valid(load)); // disabled cannot be valid
-    load.flags = protocol::LOAD_ENABLED; load.error = -ETIMEDOUT;
+    load.flags = messaging::LOAD_ENABLED; load.error = -ETIMEDOUT;
     assert(protocol::encode(load, frame, sizeof(frame)) == loadLength);
     assert(protocol::decode(frame, loadLength, readback) && readback.error == -ETIMEDOUT);
     load = {};

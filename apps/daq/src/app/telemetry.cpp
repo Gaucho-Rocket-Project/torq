@@ -30,8 +30,8 @@ void TelemetryTask::run(void* owner, void*, void*)
         constexpr char heartbeat[] = "heartbeat\r\n";
         memcpy(frame, heartbeat, sizeof(heartbeat) - 1);
         size_t length = sizeof(heartbeat) - 1;
-        protocol::Sensors sensors;
-        protocol::LoadCell load;
+        messaging::Sensors sensors;
+        messaging::LoadCell load;
         char load_frame[protocol::LOAD_CELL_FRAME_CAPACITY];
         int load_length = 0;
         int ret = sensor_logging::snapshot(sensors, &load);

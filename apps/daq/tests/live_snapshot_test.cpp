@@ -9,7 +9,7 @@ int main()
     Thermocouples tc;
     PressureTransducers pressure;
     ADXL345 accel;
-    protocol::Sensors snapshot;
+    messaging::Sensors snapshot;
     assert(sensor_logging::snapshot(snapshot) == -ENODEV);
     assert(sensor_logging::initialize(tc, pressure, accel) == 0);
     {

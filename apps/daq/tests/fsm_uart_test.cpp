@@ -30,10 +30,10 @@ int main()
         std::strcpy(sd.snapshot.session_directory, "/SD:/0123456789abcdef0123456789abcdef");
         f.send("10,REQUEST,NONE,START_LOGGING\n");
         f.send("11,REQUEST,NONE,STATUS\n");
-        protocol::Status status;
+        messaging::Status status;
         auto response = f.uart.output.back();
         assert(protocol::decode(response.data(), response.size(), status));
-        assert(status.request_id == 11 && status.state == protocol::DaqState::IDLE);
+        assert(status.request_id == 11 && status.state == messaging::DaqState::IDLE);
         assert(status.sd_mounted && std::strcmp(status.folder, sd.snapshot.session_directory) == 0);
         assert(f.fsm.posted == 1);
         f.send("10,REQUEST,NONE,START_LOGGING\n");

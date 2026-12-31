@@ -4,7 +4,7 @@
 #include <errno.h>
 
 namespace {
-int request(const shell* sh, protocol::Command command)
+int request(const shell* sh, messaging::Command command)
 {
     uint32_t id;
     const int ret = gse::daq::send(command, id);
@@ -18,22 +18,22 @@ int request(const shell* sh, protocol::Command command)
 
 int start(const shell* sh, size_t, char**)
 {
-    return request(sh, protocol::Command::START_LOGGING);
+    return request(sh, messaging::Command::START_LOGGING);
 }
 
 int stop(const shell* sh, size_t, char**)
 {
-    return request(sh, protocol::Command::STOP_LOGGING);
+    return request(sh, messaging::Command::STOP_LOGGING);
 }
 
 int status(const shell* sh, size_t, char**)
 {
-    return request(sh, protocol::Command::STATUS);
+    return request(sh, messaging::Command::STATUS);
 }
 
 int eject(const shell* sh, size_t, char**)
 {
-    return request(sh, protocol::Command::EJECT_SD);
+    return request(sh, messaging::Command::EJECT_SD);
 }
 }
 

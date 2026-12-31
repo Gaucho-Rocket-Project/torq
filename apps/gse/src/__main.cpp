@@ -62,7 +62,7 @@ static void uart_callback(const struct device* dev, void* user_data)
 static void inspect_message(const char* buffer,
                             size_t length)
 {
-    protocol::Message message{};
+    messaging::Message message{};
 
     if (!protocol::decode(buffer, length, message)) {
         printk("Invalid protocol message\n");
@@ -75,10 +75,10 @@ static void inspect_message(const char* buffer,
            static_cast<unsigned long>(message.request_id));
 
     printk("  Type:       %s\n",
-           protocol::to_string(message.type));
+           messaging::to_string(message.type));
 
     printk("  Result:     %s\n",
-           protocol::to_string(message.result));
+           messaging::to_string(message.result));
 }
 
 int main()

@@ -3,7 +3,7 @@
 
 #include <stdint.h>
 
-namespace protocol {
+namespace messaging {
 
 // ============================================================
 // Load cell data
@@ -59,6 +59,6 @@ struct Sensors {
     uint8_t logging{};
 };
 
-} // namespace protocol
+} // namespace messaging
 
 #endif // PROTOCOL_SENSORS_HPP

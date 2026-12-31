@@ -25,11 +25,11 @@ private:
     bool discard_ = false;
     bool have_request_ = false;
     bool pending_ = false;
-    protocol::Message request_{};
-    protocol::Message response_{};
+    messaging::Message request_{};
+    messaging::Message response_{};
 
-    void handle(const protocol::Message& message);
-    void reply(const protocol::Message& message);
+    void handle(const messaging::Message& message);
+    void reply(const messaging::Message& message);
     void reply_status(uint32_t id);
     void send_frame(const char* buffer, int length);
 };

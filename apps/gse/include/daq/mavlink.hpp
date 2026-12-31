@@ -3,7 +3,7 @@
 #include <gse/mavlink.h>
 #include <string.h>
 namespace gse::daq {
-inline void pack_sensors(const protocol::Sensors& s, mavlink_message_t& message)
+inline void pack_sensors(const messaging::Sensors& s, mavlink_message_t& message)
 {
     mavlink_daq_sensors_t packet{};
     packet.sequence = s.sequence;
@@ -27,7 +27,7 @@ inline void pack_sensors(const protocol::Sensors& s, mavlink_message_t& message)
     packet.logging = s.logging;
     mavlink_msg_daq_sensors_encode(1, 1, &message, &packet);
 }
-inline void pack_load_cell(const protocol::LoadCell& s, mavlink_message_t& message)
+inline void pack_load_cell(const messaging::LoadCell& s, mavlink_message_t& message)
 {
     mavlink_daq_load_cell_t packet{};
     packet.sequence = s.sequence;
