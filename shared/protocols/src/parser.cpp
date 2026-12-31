@@ -24,7 +24,7 @@ StreamResult StreamParser::push(uint8_t byte) noexcept
         }
 
         if (length_ == 0) {
-            return StreamResult::EMPTY;
+            return StreamResult::EMPTY_FRAME;
         }
 
         if (length_ >= storage_.size()) {

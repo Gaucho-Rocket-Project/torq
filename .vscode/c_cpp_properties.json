@@ -3,7 +3,8 @@
         {
             "name": "Host protocol tests (macOS)",
             "compileCommands": [
-                "${workspaceFolder}/build/protocol_tests/compile_commands.json"
+                "${workspaceFolder}/build/protocol_tests/compile_commands.json",
+                "${workspaceFolder}/build/messaging_tests/compile_commands.json"
             ],
             "compilerPath": "/usr/bin/clang++",
             "compilerArgs": [
@@ -12,10 +13,11 @@
             ],
             "intelliSenseMode": "macos-clang-arm64",
             "cStandard": "c99",
-            "cppStandard": "c++17",
+            "cppStandard": "c++20",
             "includePath": [
                 "${workspaceFolder}/shared/protocols/include",
-                "${workspaceFolder}/external/nanocobs"
+                "${workspaceFolder}/external/nanocobs",
+                "${workspaceFolder}/shared/messaging/include"
             ]
         },
         {
@@ -23,7 +25,8 @@
             "compileCommands": [
                 "${workspaceFolder}/build/daq/compile_commands.json",
                 "${workspaceFolder}/build/gse/compile_commands.json",
-                "${workspaceFolder}/build/protocol_tests/compile_commands.json"
+                "${workspaceFolder}/build/protocol_tests/compile_commands.json",
+                "${workspaceFolder}/build/messaging_tests/compile_commands.json"
             ],
             "compilerPath": "${env:HOME}/zephyr-sdk-1.0.1/gnu/arm-zephyr-eabi/bin/arm-zephyr-eabi-g++",
             "compilerArgs": [
@@ -32,7 +35,7 @@
             ],
             "intelliSenseMode": "gcc-arm",
             "cStandard": "c99",
-            "cppStandard": "c++17",
+            "cppStandard": "c++20",
             "includePath": [
                 "${workspaceFolder}/apps/daq/include",
                 "${workspaceFolder}/shared/protocols/include",
@@ -53,7 +56,9 @@
                 "${env:HOME}/zephyrproject/modules/hal/stm32/stm32cube/common_ll/include",
                 "${env:HOME}/zephyrproject/zephyr/modules/fatfs",
                 "${env:HOME}/zephyrproject/modules/fs/fatfs/include",
-                "${env:HOME}/zephyrproject/zephyr/lib/libc/common/include"
+                "${env:HOME}/zephyrproject/zephyr/lib/libc/common/include",
+                "${workspaceFolder}/shared/messaging/include",
+                "${workspaceFolder}/shared/drivers/include"
             ],
             "defines": [
                 "CORE_CM4",
@@ -79,7 +84,8 @@
             "compileCommands": [
                 "${workspaceFolder}/build/gse/compile_commands.json",
                 "${workspaceFolder}/build/daq/compile_commands.json",
-                "${workspaceFolder}/build/protocol_tests/compile_commands.json"
+                "${workspaceFolder}/build/protocol_tests/compile_commands.json",
+                "${workspaceFolder}/build/messaging_tests/compile_commands.json"
             ],
             "compilerPath": "${env:HOME}/zephyr-sdk-1.0.1/gnu/arm-zephyr-eabi/bin/arm-zephyr-eabi-g++",
             "compilerArgs": [
@@ -88,7 +94,7 @@
             ],
             "intelliSenseMode": "gcc-arm",
             "cStandard": "c99",
-            "cppStandard": "c++17",
+            "cppStandard": "c++20",
             "includePath": [
                 "${workspaceFolder}/apps/gse/include",
                 "${workspaceFolder}/shared/protocols/include",
@@ -110,7 +116,9 @@
                 "${env:HOME}/zephyrproject/modules/hal/stm32/stm32cube/stm32h7xx/drivers/include",
                 "${env:HOME}/zephyrproject/modules/hal/stm32/stm32cube/common_ll/include",
                 "${env:HOME}/zephyrproject/zephyr/lib/libc/common/include",
-                "${env:HOME}/zephyrproject/zephyr/lib/cpp/minimal/include"
+                "${env:HOME}/zephyrproject/zephyr/lib/cpp/minimal/include",
+                "${workspaceFolder}/shared/messaging/include",
+                "${workspaceFolder}/shared/drivers/include"
             ],
             "defines": [
                 "CORE_CM7",

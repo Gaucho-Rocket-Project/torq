@@ -11,7 +11,7 @@ enum class StreamResult : uint8_t {
     INCOMPLETE,
     COMPLETE,
     BUFFER_OVERFLOW,
-    EMPTY
+    EMPTY_FRAME
 };
 
 /**

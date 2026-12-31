@@ -94,7 +94,7 @@ static void test_empty_frame()
     std::array<uint8_t, 8> storage{};
     StreamParser parser(storage, DELIMITER);
 
-    CHECK(parser.push(DELIMITER) == StreamResult::EMPTY);
+    CHECK(parser.push(DELIMITER) == StreamResult::EMPTY_FRAME);
     CHECK(parser.size() == 0);
     CHECK(!parser.complete());
     CHECK(parser.frame().empty());
@@ -332,7 +332,7 @@ static void test_consecutive_delimiters()
     StreamParser parser(storage, DELIMITER);
 
     for (unsigned i = 0; i < 5; ++i) {
-        CHECK(parser.push(DELIMITER) == StreamResult::EMPTY);
+        CHECK(parser.push(DELIMITER) == StreamResult::EMPTY_FRAME);
         CHECK(parser.size() == 0);
         CHECK(!parser.complete());
         CHECK(parser.frame().empty());
@@ -345,7 +345,7 @@ static void test_consecutive_delimiters()
     CHECK(parser.frame()[0] == 0x42);
     CHECK(parser.frame()[1] == DELIMITER);
 
-    CHECK(parser.push(DELIMITER) == StreamResult::EMPTY);
+    CHECK(parser.push(DELIMITER) == StreamResult::EMPTY_FRAME);
     CHECK(parser.size() == 0);
     CHECK(!parser.complete());
     CHECK(parser.frame().empty());
@@ -398,7 +398,7 @@ static void test_reset_during_overflow()
     CHECK(parser.frame().empty());
     CHECK(!parser.complete());
 
-    CHECK(parser.push(DELIMITER) == StreamResult::EMPTY);
+    CHECK(parser.push(DELIMITER) == StreamResult::EMPTY_FRAME);
 
     CHECK(parser.push(0x44) == StreamResult::INCOMPLETE);
     CHECK(parser.push(DELIMITER) == StreamResult::COMPLETE);
@@ -417,7 +417,7 @@ static void test_zero_capacity_push()
     std::span<uint8_t> storage{};
     StreamParser parser(storage, DELIMITER);
 
-    CHECK(parser.push(DELIMITER) == StreamResult::EMPTY);
+    CHECK(parser.push(DELIMITER) == StreamResult::EMPTY_FRAME);
 
     CHECK(parser.push(0x11) == StreamResult::INCOMPLETE);
     CHECK(parser.push(0x22) == StreamResult::INCOMPLETE);
@@ -429,7 +429,7 @@ static void test_zero_capacity_push()
 
     CHECK(parser.push(DELIMITER) == StreamResult::BUFFER_OVERFLOW);
 
-    CHECK(parser.push(DELIMITER) == StreamResult::EMPTY);
+    CHECK(parser.push(DELIMITER) == StreamResult::EMPTY_FRAME);
     CHECK(parser.size() == 0);
     CHECK(!parser.complete());
 }
