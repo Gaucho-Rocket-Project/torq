@@ -18,6 +18,7 @@ inline constexpr size_t LOAD_CELL_PAYLOAD_SIZE = 29;
 inline constexpr size_t SENSORS_PAYLOAD_SIZE = 105;
 inline constexpr size_t MESSAGE_PAYLOAD_SIZE = 7;
 inline constexpr size_t STATUS_PAYLOAD_SIZE = 54;
+inline constexpr size_t HEARTBEAT_PAYLOAD_SIZE = 4;
 
 // ============================================================
 // Load cell payload codec
@@ -131,6 +132,34 @@ inline constexpr size_t STATUS_PAYLOAD_SIZE = 54;
 [[nodiscard]] bool deserialize_payload(
     std::span<const uint8_t> input,
     Status& status
+);
+
+// ============================================================
+// Heartbeat payload codec
+// ============================================================
+
+/**
+ * @brief Serialize a heartbeat.
+ *
+ * Output remains unchanged if capacity is insufficient.
+ *
+ * @return Serialized byte count on success,
+ *         negative errno on failure.
+ */
+[[nodiscard]] int serialize_payload(
+    const Heartbeat& heartbeat,
+    std::span<uint8_t> output
+);
+
+/**
+ * @brief Deserialize a heartbeat.
+ *
+ * Input must contain exactly one complete payload.
+ * Output remains unchanged on failure.
+ */
+[[nodiscard]] bool deserialize_payload(
+    std::span<const uint8_t> input,
+    Heartbeat& heartbeat
 );
 
 } // namespace messaging

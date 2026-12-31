@@ -10,6 +10,7 @@
 #include <span>
 #include <type_traits>
 #include <algorithm>
+#include <limits>
 
 using messaging::LoadCell;
 using messaging::Sensors;
@@ -25,6 +26,8 @@ using messaging::Command;
 
 using messaging::Status;
 using messaging::DaqState;
+
+using messaging::Heartbeat;
 
 // ============================================================
 // Test data
@@ -993,6 +996,147 @@ static void test_status_deserialize_failure()
 }
 
 // ============================================================
+// Heartbeat test data
+// ============================================================
+
+static constexpr Heartbeat HEARTBEAT_SAMPLE{
+    .time_boot_ms = 0x01020304
+};
+
+static constexpr std::array<uint8_t, 4> HEARTBEAT_EXPECTED{
+    0x04, 0x03, 0x02, 0x01
+};
+
+// ============================================================
+// Heartbeat known-answer tests
+// ============================================================
+
+static void test_heartbeat_serialize_known_answer()
+{
+    std::array<
+        uint8_t,
+        messaging::HEARTBEAT_PAYLOAD_SIZE
+    > output{};
+
+    CHECK(messaging::HEARTBEAT_PAYLOAD_SIZE ==
+          HEARTBEAT_EXPECTED.size());
+
+    CHECK(serialize_payload(
+        HEARTBEAT_SAMPLE, output
+    ) == 4);
+
+    CHECK(output == HEARTBEAT_EXPECTED);
+}
+
+static void test_heartbeat_deserialize_known_answer()
+{
+    Heartbeat heartbeat{};
+
+    CHECK(deserialize_payload(
+        HEARTBEAT_EXPECTED, heartbeat
+    ));
+
+    CHECK(heartbeat.time_boot_ms ==
+          HEARTBEAT_SAMPLE.time_boot_ms);
+}
+
+// ============================================================
+// Heartbeat round-trip tests
+// ============================================================
+
+static void test_heartbeat_round_trip()
+{
+    constexpr std::array<uint32_t, 4> values{
+        0,
+        1000,
+        0x01020304,
+        std::numeric_limits<uint32_t>::max()
+    };
+
+    for (const auto value : values) {
+        const Heartbeat original{
+            .time_boot_ms = value
+        };
+
+        std::array<uint8_t, 8> output{};
+        output.fill(0xAA);
+
+        const int length = serialize_payload(
+            original, output
+        );
+
+        CHECK(length == 4);
+
+        Heartbeat decoded{};
+
+        CHECK(deserialize_payload(
+            std::span<const uint8_t>(output).first(
+                static_cast<size_t>(length)
+            ),
+            decoded
+        ));
+
+        CHECK(decoded.time_boot_ms ==
+              original.time_boot_ms);
+
+        for (size_t i = static_cast<size_t>(length);
+             i < output.size(); ++i) {
+            CHECK(output[i] == 0xAA);
+        }
+    }
+}
+
+// ============================================================
+// Heartbeat failure tests
+// ============================================================
+
+static void test_heartbeat_serialize_failure()
+{
+    std::array<uint8_t, 4> output{};
+    output.fill(0xAA);
+
+    const auto original = output;
+
+    CHECK(serialize_payload(
+        HEARTBEAT_SAMPLE,
+        std::span<uint8_t>(output).first(3)
+    ) == -ENOSPC);
+
+    CHECK(output == original);
+}
+
+static void test_heartbeat_deserialize_failure()
+{
+    Heartbeat heartbeat{
+        .time_boot_ms = 999
+    };
+
+    // Truncated input.
+    CHECK(!deserialize_payload(
+        std::span<const uint8_t>(
+            HEARTBEAT_EXPECTED
+        ).first(3),
+        heartbeat
+    ));
+
+    CHECK(heartbeat.time_boot_ms == 999);
+
+    // Unexpected trailing bytes.
+    constexpr std::array<uint8_t, 5> oversized{};
+
+    CHECK(!deserialize_payload(
+        oversized, heartbeat
+    ));
+
+    CHECK(heartbeat.time_boot_ms == 999);
+
+    // Empty input.
+    CHECK(!deserialize_payload({}, heartbeat));
+
+    CHECK(heartbeat.time_boot_ms == 999);
+}
+
+// ============================================================
 // Test runner
 // ============================================================
 
@@ -1048,7 +1192,18 @@ int main()
     run_test("status_serialize_failure", test_status_serialize_failure);
     run_test("status_deserialize_failure", test_status_deserialize_failure);
 
-    std::printf("\nAll 22 payload tests passed.\n");
+    // Heartbeat known-answer tests
+    run_test("heartbeat_serialize_known_answer", test_heartbeat_serialize_known_answer);
+    run_test("heartbeat_deserialize_known_answer", test_heartbeat_deserialize_known_answer);
+
+    // Heartbeat round-trip tests
+    run_test("heartbeat_round_trip", test_heartbeat_round_trip);
+
+    // Heartbeat failure tests
+    run_test("heartbeat_serialize_failure", test_heartbeat_serialize_failure);
+    run_test("heartbeat_deserialize_failure", test_heartbeat_deserialize_failure);
+
+    std::printf("\nAll 27 payload tests passed.\n");
 
     return 0;
 }

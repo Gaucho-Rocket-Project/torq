@@ -406,4 +406,48 @@ bool deserialize_payload(
     return true;
 }
 
+// ============================================================
+// Heartbeat payload codec
+// ============================================================
+
+int serialize_payload(
+    const Heartbeat& heartbeat,
+    std::span<uint8_t> output
+)
+{
+    if (output.size() < HEARTBEAT_PAYLOAD_SIZE) {
+        return -ENOSPC;
+    }
+
+    protocol::BinaryWriter writer(output);
+
+    if (!writer.write(heartbeat.time_boot_ms)) {
+        return -ENOSPC;
+    }
+
+    return static_cast<int>(writer.size());
+}
+
+bool deserialize_payload(
+    std::span<const uint8_t> input,
+    Heartbeat& heartbeat
+)
+{
+    if (input.size() != HEARTBEAT_PAYLOAD_SIZE) {
+        return false;
+    }
+
+    protocol::BinaryReader reader(input);
+
+    Heartbeat candidate{};
+
+    if (!reader.read(candidate.time_boot_ms)) {
+        return false;
+    }
+
+    heartbeat = candidate;
+
+    return true;
+}
+
 } // namespace messaging

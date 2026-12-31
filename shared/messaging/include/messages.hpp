@@ -38,6 +38,10 @@ enum class DaqState : uint8_t {
     EJECTED = 4
 };
 
+struct Heartbeat {
+    uint32_t time_boot_ms{};
+};
+
 struct Message {
     uint32_t request_id{};
     MessageType type{MessageType::UNKNOWN};
