@@ -71,17 +71,27 @@ jobs:
 
       - name: Initialize Zephyr workspace
         run: |
-          west init \
-            -m https://github.com/zephyrproject-rtos/zephyr \
-            --mr "$ZEPHYR_REVISION" \
-            "$RUNNER_TEMP/zephyr-workspace"
+          WORKSPACE="$RUNNER_TEMP/zephyr-workspace"
 
-          cd "$RUNNER_TEMP/zephyr-workspace"
+          mkdir -p "$WORKSPACE"
 
+          git clone --no-checkout \
+            https://github.com/zephyrproject-rtos/zephyr.git \
+            "$WORKSPACE/zephyr"
+
+          git -C "$WORKSPACE/zephyr" checkout \
+            --detach "$ZEPHYR_REVISION"
+
+          test "$(git -C "$WORKSPACE/zephyr" rev-parse HEAD)" \
+            = "$ZEPHYR_REVISION"
+
+          cd "$WORKSPACE"
+
+          west init -l zephyr
           west update
           west zephyr-export
 
-          echo "ZEPHYR_BASE=$PWD/zephyr" >> "$GITHUB_ENV"
+          echo "ZEPHYR_BASE=$WORKSPACE/zephyr" >> "$GITHUB_ENV"
 
       - name: Install Zephyr Python dependencies
         run: |
