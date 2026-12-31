@@ -4,12 +4,21 @@ project(torq_daq)
 
 set(TORQ_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../..")
 
+# Generic protocol library.
 add_subdirectory(
     "${TORQ_ROOT}/shared/protocols"
     "${CMAKE_CURRENT_BINARY_DIR}/shared/protocols"
 )
 
-target_link_libraries(app PRIVATE torq_protocols)
+# Application messaging library.
+add_subdirectory(
+    "${TORQ_ROOT}/shared/messaging"
+    "${CMAKE_CURRENT_BINARY_DIR}/shared/messaging"
+)
+
+target_link_libraries(app PRIVATE
+    torq_messaging
+)
 
 add_subdirectory(
     "${TORQ_ROOT}/shared/drivers"

@@ -6,18 +6,25 @@ project(torq_gse LANGUAGES C CXX)
 
 set(TORQ_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../..")
 
-add_subdirectory(
-    "${TORQ_ROOT}/shared/drivers"
-    "${CMAKE_CURRENT_BINARY_DIR}/shared/drivers"
-)
-
+# Generic protocol library.
 add_subdirectory(
     "${TORQ_ROOT}/shared/protocols"
     "${CMAKE_CURRENT_BINARY_DIR}/shared/protocols"
 )
 
+# Application messaging library.
+add_subdirectory(
+    "${TORQ_ROOT}/shared/messaging"
+    "${CMAKE_CURRENT_BINARY_DIR}/shared/messaging"
+)
+
 target_link_libraries(app PRIVATE
-    torq_protocols
+    torq_messaging
+)
+
+add_subdirectory(
+    "${TORQ_ROOT}/shared/drivers"
+    "${CMAKE_CURRENT_BINARY_DIR}/shared/drivers"
 )
 
 target_link_libraries(app PRIVATE
