@@ -9,6 +9,7 @@ namespace messaging {
 bool valid(const Sensors& sensors);
 bool valid(const LoadCell& sample);
 bool valid(const Message& message);
+bool valid(const Status& status);
 
 } // namespace messaging
 

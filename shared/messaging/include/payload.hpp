@@ -17,6 +17,7 @@ namespace messaging {
 inline constexpr size_t LOAD_CELL_PAYLOAD_SIZE = 29;
 inline constexpr size_t SENSORS_PAYLOAD_SIZE = 105;
 inline constexpr size_t MESSAGE_PAYLOAD_SIZE = 7;
+inline constexpr size_t STATUS_PAYLOAD_SIZE = 54;
 
 // ============================================================
 // Load cell payload codec
@@ -100,6 +101,36 @@ inline constexpr size_t MESSAGE_PAYLOAD_SIZE = 7;
 [[nodiscard]] bool deserialize_payload(
     std::span<const uint8_t> input,
     Message& message
+);
+
+// ============================================================
+// Status payload codec
+// ============================================================
+
+/**
+ * @brief Serialize an application status.
+ *
+ * Folder storage is zero-padded after its null terminator.
+ * Output remains unchanged on validation or capacity failure.
+ *
+ * @return Serialized byte count on success,
+ *         negative errno on failure.
+ */
+[[nodiscard]] int serialize_payload(
+    const Status& status,
+    std::span<uint8_t> output
+);
+
+/**
+ * @brief Deserialize and validate an application status.
+ *
+ * Input must contain exactly one complete payload.
+ * Folder storage must be null-terminated and zero-padded.
+ * Output remains unchanged on failure.
+ */
+[[nodiscard]] bool deserialize_payload(
+    std::span<const uint8_t> input,
+    Status& status
 );
 
 } // namespace messaging

@@ -1,4 +1,5 @@
 #include "interface.hpp"
+#include <cstring>
 
 namespace messaging {
 
@@ -45,6 +46,28 @@ bool valid(const Message& message)
     default:
         return false;
     }
+}
+
+bool valid(const Status& status)
+{
+    switch (status.state) {
+    case DaqState::IDLE:
+    case DaqState::LOGGING:
+    case DaqState::STOPPING:
+    case DaqState::ERROR:
+    case DaqState::EJECTED:
+        break;
+
+    default:
+        return false;
+    }
+
+    // Folder must contain a null terminator within its storage.
+    return std::memchr(
+        status.folder,
+        '\0',
+        sizeof(status.folder)
+    ) != nullptr;
 }
 
 } // namespace messaging

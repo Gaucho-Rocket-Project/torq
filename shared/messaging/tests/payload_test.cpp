@@ -9,6 +9,7 @@
 #include <cstdio>
 #include <span>
 #include <type_traits>
+#include <algorithm>
 
 using messaging::LoadCell;
 using messaging::Sensors;
@@ -21,6 +22,9 @@ using messaging::Message;
 using messaging::MessageType;
 using messaging::Result;
 using messaging::Command;
+
+using messaging::Status;
+using messaging::DaqState;
 
 // ============================================================
 // Test data
@@ -707,6 +711,288 @@ static void test_message_deserialize_failure()
 }
 
 // ============================================================
+// Status test data
+// ============================================================
+
+static constexpr Status STATUS_SAMPLE{
+    .request_id = 0x01020304,
+    .state = DaqState::IDLE,
+    .sd_mounted = true,
+    .folder = "RUN_001",
+    .error = -5,
+    .sd_error = -2
+};
+
+static constexpr auto STATUS_EXPECTED = [] {
+    std::array<uint8_t, 54> bytes{};
+
+    // Request ID.
+    bytes[0] = 0x04;
+    bytes[1] = 0x03;
+    bytes[2] = 0x02;
+    bytes[3] = 0x01;
+
+    // State and SD mounted.
+    bytes[4] = 0x00;
+    bytes[5] = 0x01;
+
+    // Folder name.
+    bytes[6]  = 0x52; // R
+    bytes[7]  = 0x55; // U
+    bytes[8]  = 0x4E; // N
+    bytes[9]  = 0x5F; // _
+    bytes[10] = 0x30; // 0
+    bytes[11] = 0x30; // 0
+    bytes[12] = 0x31; // 1
+
+    // Bytes 13 through 45 remain zero.
+
+    // Error: -5.
+    bytes[46] = 0xFB;
+    bytes[47] = 0xFF;
+    bytes[48] = 0xFF;
+    bytes[49] = 0xFF;
+
+    // SD error: -2.
+    bytes[50] = 0xFE;
+    bytes[51] = 0xFF;
+    bytes[52] = 0xFF;
+    bytes[53] = 0xFF;
+
+    return bytes;
+}();
+
+static void check_equal(
+    const Status& actual,
+    const Status& expected
+)
+{
+    CHECK(actual.request_id == expected.request_id);
+    CHECK(actual.state == expected.state);
+    CHECK(actual.sd_mounted == expected.sd_mounted);
+    CHECK(actual.error == expected.error);
+    CHECK(actual.sd_error == expected.sd_error);
+
+    CHECK(std::equal(
+        actual.folder,
+        actual.folder + sizeof(actual.folder),
+        expected.folder
+    ));
+}
+
+// ============================================================
+// Status known-answer tests
+// ============================================================
+
+static void test_status_serialize_known_answer()
+{
+    std::array<uint8_t, messaging::STATUS_PAYLOAD_SIZE> output{};
+
+    CHECK(messaging::valid(STATUS_SAMPLE));
+
+    CHECK(messaging::STATUS_PAYLOAD_SIZE ==
+          STATUS_EXPECTED.size());
+
+    CHECK(serialize_payload(STATUS_SAMPLE, output) == 54);
+    CHECK(output == STATUS_EXPECTED);
+}
+
+static void test_status_deserialize_known_answer()
+{
+    Status status{};
+
+    CHECK(deserialize_payload(STATUS_EXPECTED, status));
+
+    check_equal(status, STATUS_SAMPLE);
+}
+
+// ============================================================
+// Status round-trip tests
+// ============================================================
+
+static void test_status_round_trip()
+{
+    std::array<uint8_t, 64> output{};
+    output.fill(0xAA);
+
+    const int length = serialize_payload(
+        STATUS_SAMPLE,
+        output
+    );
+
+    CHECK(length == 54);
+
+    Status decoded{};
+
+    CHECK(deserialize_payload(
+        std::span<const uint8_t>(output).first(
+            static_cast<size_t>(length)
+        ),
+        decoded
+    ));
+
+    check_equal(decoded, STATUS_SAMPLE);
+
+    for (size_t i = static_cast<size_t>(length);
+         i < output.size(); ++i) {
+        CHECK(output[i] == 0xAA);
+    }
+}
+
+// ============================================================
+// Status folder representation tests
+// ============================================================
+
+static void test_status_folder_representation()
+{
+    std::array<uint8_t, messaging::STATUS_PAYLOAD_SIZE> output{};
+
+    // Empty folder.
+    Status original{};
+
+    CHECK(serialize_payload(original, output) == 54);
+
+    Status decoded{};
+
+    CHECK(deserialize_payload(output, decoded));
+
+    check_equal(decoded, original);
+
+    // Maximum-length folder.
+    original = STATUS_SAMPLE;
+
+    std::fill_n(
+        original.folder,
+        sizeof(original.folder) - 1,
+        'A'
+    );
+
+    original.folder[39] = '\0';
+
+    CHECK(serialize_payload(original, output) == 54);
+
+    CHECK(deserialize_payload(output, decoded));
+
+    check_equal(decoded, original);
+
+    // Ignore stale storage after the null terminator.
+    original = STATUS_SAMPLE;
+
+    original.folder[20] = 'X';
+    original.folder[30] = 'Y';
+
+    CHECK(serialize_payload(original, output) == 54);
+
+    CHECK(output == STATUS_EXPECTED);
+
+    CHECK(deserialize_payload(output, decoded));
+
+    check_equal(decoded, STATUS_SAMPLE);
+}
+
+// ============================================================
+// Status failure tests
+// ============================================================
+
+static void test_status_serialize_failure()
+{
+    std::array<uint8_t, messaging::STATUS_PAYLOAD_SIZE> output{};
+
+    output.fill(0xAA);
+
+    const auto original = output;
+
+    // Insufficient capacity.
+    CHECK(serialize_payload(
+        STATUS_SAMPLE,
+        std::span<uint8_t>(output).first(
+            output.size() - 1
+        )
+    ) == -ENOSPC);
+
+    CHECK(output == original);
+
+    // Invalid state enumeration.
+    Status invalid = STATUS_SAMPLE;
+    invalid.state = static_cast<DaqState>(0xFF);
+
+    CHECK(serialize_payload(invalid, output) == -EINVAL);
+    CHECK(output == original);
+
+    // Missing folder terminator.
+    invalid = STATUS_SAMPLE;
+
+    std::fill_n(
+        invalid.folder,
+        sizeof(invalid.folder),
+        'A'
+    );
+
+    CHECK(serialize_payload(invalid, output) == -EINVAL);
+    CHECK(output == original);
+}
+
+static void test_status_deserialize_failure()
+{
+    Status status = STATUS_SAMPLE;
+    status.request_id = 999;
+
+    const Status original = status;
+
+    // Truncated input.
+    CHECK(!deserialize_payload(
+        std::span<const uint8_t>(STATUS_EXPECTED).first(53),
+        status
+    ));
+
+    check_equal(status, original);
+
+    // Unexpected trailing bytes.
+    std::array<uint8_t, 55> oversized{};
+
+    CHECK(!deserialize_payload(oversized, status));
+
+    check_equal(status, original);
+
+    // Invalid state enumeration.
+    auto invalid = STATUS_EXPECTED;
+    invalid[4] = 0xFF;
+
+    CHECK(!deserialize_payload(invalid, status));
+
+    check_equal(status, original);
+
+    // Invalid Boolean representation.
+    invalid = STATUS_EXPECTED;
+    invalid[5] = 0x02;
+
+    CHECK(!deserialize_payload(invalid, status));
+
+    check_equal(status, original);
+
+    // Missing folder terminator.
+    invalid = STATUS_EXPECTED;
+
+    std::fill_n(
+        invalid.begin() + 6,
+        40,
+        0x41
+    );
+
+    CHECK(!deserialize_payload(invalid, status));
+
+    check_equal(status, original);
+
+    // Nonzero folder padding.
+    invalid = STATUS_EXPECTED;
+    invalid[45] = 0x41;
+
+    CHECK(!deserialize_payload(invalid, status));
+
+    check_equal(status, original);
+}
+
+// ============================================================
 // Test runner
 // ============================================================
 
@@ -748,7 +1034,21 @@ int main()
     run_test("message_serialize_failure", test_message_serialize_failure);
     run_test("message_deserialize_failure", test_message_deserialize_failure);
 
-    std::printf("\nAll 16 payload tests passed.\n");
+    // Status known-answer tests
+    run_test("status_serialize_known_answer", test_status_serialize_known_answer);
+    run_test("status_deserialize_known_answer", test_status_deserialize_known_answer);
+
+    // Status round-trip tests
+    run_test("status_round_trip", test_status_round_trip);
+
+    // Status folder representation tests
+    run_test("status_folder_representation", test_status_folder_representation);
+
+    // Status failure tests
+    run_test("status_serialize_failure", test_status_serialize_failure);
+    run_test("status_deserialize_failure", test_status_deserialize_failure);
+
+    std::printf("\nAll 22 payload tests passed.\n");
 
     return 0;
 }

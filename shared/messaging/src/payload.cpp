@@ -290,4 +290,120 @@ bool deserialize_payload(
     return true;
 }
 
+// ============================================================
+// Status payload codec
+// ============================================================
+
+int serialize_payload(
+    const Status& status,
+    std::span<uint8_t> output
+)
+{
+    if (!valid(status)) {
+        return -EINVAL;
+    }
+
+    if (output.size() < STATUS_PAYLOAD_SIZE) {
+        return -ENOSPC;
+    }
+
+    protocol::BinaryWriter writer(output);
+
+    if (!writer.write(status.request_id) ||
+        !writer.write(static_cast<uint8_t>(status.state)) ||
+        !writer.write(static_cast<uint8_t>(status.sd_mounted))) {
+        return -ENOSPC;
+    }
+
+    // Serialize the folder and zero-pad its remaining storage.
+    bool terminated = false;
+
+    for (const char character : status.folder) {
+        uint8_t byte = 0;
+
+        if (!terminated) {
+            byte = static_cast<uint8_t>(character);
+
+            if (character == '\0') {
+                terminated = true;
+            }
+        }
+
+        if (!writer.write(byte)) {
+            return -ENOSPC;
+        }
+    }
+
+    if (!writer.write(status.error) ||
+        !writer.write(status.sd_error)) {
+        return -ENOSPC;
+    }
+
+    return static_cast<int>(writer.size());
+}
+
+bool deserialize_payload(
+    std::span<const uint8_t> input,
+    Status& status
+)
+{
+    if (input.size() != STATUS_PAYLOAD_SIZE) {
+        return false;
+    }
+
+    protocol::BinaryReader reader(input);
+
+    Status candidate{};
+
+    uint8_t state{};
+    uint8_t sd_mounted{};
+
+    if (!reader.read(candidate.request_id) ||
+        !reader.read(state) ||
+        !reader.read(sd_mounted)) {
+        return false;
+    }
+
+    if (sd_mounted > 1) {
+        return false;
+    }
+
+    candidate.state = static_cast<DaqState>(state);
+    candidate.sd_mounted = sd_mounted != 0;
+
+    if (!read_array(reader, candidate.folder)) {
+        return false;
+    }
+
+    // Validate the canonical folder representation.
+    bool terminated = false;
+
+    for (const char character : candidate.folder) {
+        if (terminated && character != '\0') {
+            return false;
+        }
+
+        if (character == '\0') {
+            terminated = true;
+        }
+    }
+
+    if (!terminated) {
+        return false;
+    }
+
+    if (!reader.read(candidate.error) ||
+        !reader.read(candidate.sd_error)) {
+        return false;
+    }
+
+    if (reader.remaining() != 0 || !valid(candidate)) {
+        return false;
+    }
+
+    status = candidate;
+
+    return true;
+}
+
 } // namespace messaging
